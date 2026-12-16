@@ -329,6 +329,31 @@ TEST(Plugin, TimeJumpingForwardRestarts)
   EXPECT_DOUBLE_EQ(model.data()[1], 5.0);
 }
 
+TEST(Plugin, ATimestepAsLongAsThePeriodIsNoJump)
+{
+  // rate 500 Hz with the 2 ms timestep, far from time zero: one step's rounded length can exceed the timestep, and it
+  // must not count as a jump
+  Model model(with_lidars({{"lidar", {{"rate", "500"}, {"points_per_scan", "100"}}}}));
+  model.d->time = 140000.0;
+  for (int k = 0; k < 20; ++k) mj_step(model.m, model.d);
+  EXPECT_GE(model.data()[0], 10.0);
+}
+
+TEST(Plugin, AJumpForwardWarnsOnce)
+{
+  static int warnings = 0;
+  warnings = 0;
+  mju_user_warning = [](const char *) { ++warnings; };
+  Model model(with_lidars({{"lidar", {}}}));
+  model.run(25);
+  for (const double t : {5.0, 9.0}) {
+    model.d->time = t;
+    mj_forward(model.m, model.d);
+  }
+  mju_user_warning = nullptr;
+  EXPECT_EQ(warnings, 1);
+}
+
 TEST(Plugin, CopyContinues)
 {
   Model model(with_lidars({{"lidar", {}}}));

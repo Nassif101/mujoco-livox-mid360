@@ -10,7 +10,7 @@
 // scan of a run completes, the header is -1, 0, 0, 0 and every slot is unused.
 //
 // A run starts at the first computation, after a reset, when time goes backwards, and when it jumps forwards by more
-// than a scan period (or the timestep, if longer). The lidar keeps no MuJoCo state (nstate 0): mj_getState and
+// than a scan period (or the timestep, if longer) plus half a timestep; the first such jump warns. The lidar keeps no MuJoCo state (nstate 0): mj_getState and
 // mj_setState do not save or restore it; setting another time starts a new run.
 //
 // The pattern attribute's path is read as given (a relative path from the working directory). Without it the plugin
@@ -145,7 +145,8 @@ struct Instance
   int visualize_points = 2000;
   mid360::Lidar lidar;
   bool attached = false;
-  bool warned = false;  // one warning per run for a failing computation
+  bool warned = false;       // one warning per run for a failing computation
+  bool jump_warned = false;  // one warning per instance for a forward jump
   double last_time = 0.0;
   std::optional<mid360::Scan> latest;  // for visualize
 
@@ -244,8 +245,16 @@ struct Instance
     const double t = d->time;
     // the first compute, a reset, time going backwards or jumping past a scan period: a new run from now, the old
     // run's data gone (one scan must not mix rays from both sides of a gap)
-    const double gap = std::max(1.0 / lidar.params().rate_hz, m->opt.timestep) * (1.0 + 1e-9);
-    if (!attached || t < last_time || t - last_time > gap) {
+    const double step = m->opt.timestep;
+    const double gap = std::max(1.0 / lidar.params().rate_hz, step) + 0.5 * step;  // one rounded step is no jump
+    const bool jump = attached && t - last_time > gap;
+    if (jump && !jump_warned) {
+      mju_warning("%s: time jumped forward %g s, more than a scan period: a new run (compute the sensor at least once "
+                  "per scan period)",
+                  kName, t - last_time);
+      jump_warned = true;
+    }
+    if (!attached || t < last_time || jump) {
       lidar.attach(m, d, seed, t);
       attached = true;
       warned = false;

@@ -29,7 +29,7 @@ lidar's points drawn in cyan](docs/scan.png)
 ## Build
 
 Linux (x86-64 or aarch64), CMake 3.24 or newer, GCC 11 or newer (or another C++17 compiler with floating-point
-`std::from_chars`), and Eigen 3.3 or newer:
+`std::from_chars`), and Eigen 3.3 or newer. On Ubuntu 24.04:
 
 ```bash
 sudo apt-get install -y cmake g++ libeigen3-dev libgtest-dev nlohmann-json3-dev
@@ -114,7 +114,7 @@ The sensor's data has `4 + 5 × points_per_scan` numbers and holds the latest co
 Unused slots hold zeros with geom −1. Rays without a return leave no point, so `n` is usually below `points_per_scan`.
 
 A run starts at the first `mj_forward` or `mj_step`, after a reset, when time goes backwards, and when it jumps forwards
-by more than a scan period (or the timestep, if that is longer). Until the run's first scan completes, the header is
+by more than a scan period (or the timestep, if that is longer) plus half a timestep; the first such jump warns. Until the run's first scan completes, the header is
 −1, 0, 0, 0 and every slot is unused. Right after `mj_makeData` or `mj_resetData`, before the first computation, the
 data is all zeros. The lidar keeps no MuJoCo state, so `mj_getState` and `mj_setState` do not save or restore it;
 setting the state to another time starts a new run.
@@ -131,7 +131,8 @@ python3 examples/scan.py build/libmujoco_livox_mid360.so examples/warehouse.xml
 The plugin wraps the library `mid360` (headers in [include/mid360/](include/mid360/)). A CMake project can add this
 repository with `add_subdirectory` or `FetchContent` and link the target `mid360`; the tests and install rules then
 stay off, and the variable `MID360_PATTERN_FILE` holds the path of the built `mid360.bin` (build the target
-`scan_pattern` first):
+`mid360_scan_pattern` first). Set `CMAKE_BUILD_TYPE` (for example `Release`) in the parent project: without one, the
+library is built unoptimized. [test/consumer/](test/consumer/) is such a project:
 
 ```cpp
 #include "mid360/lidar.hpp"

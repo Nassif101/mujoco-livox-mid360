@@ -70,7 +70,7 @@ void Lidar::advance(const mjModel * m, mjData * d, double t)
     current_.cast_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   };
   if (params_.mode == ScanMode::Instant) {
-    if (t - t_start_ >= period - 1e-9) {  // the whole scan from the pose now
+    if (t - t_start_ >= period * (1.0 - 1e-6)) {  // the whole scan from the pose now (relative: late times round)
       timed_cast(0, params_.points_per_scan);
       finish(t);
     }
@@ -80,7 +80,8 @@ void Lidar::advance(const mjModel * m, mjData * d, double t)
   // over (rounding must not end a scan of few points early)
   const int n = params_.points_per_scan;
   const double elapsed = t - t_start_;
-  const int due = elapsed >= period - 1e-9 ? n : std::min(n - 1, static_cast<int>(std::lround(elapsed / period * n)));
+  const bool over = elapsed >= period * (1.0 - 1e-6);  // relative: time accumulated far from zero rounds per step
+  const int due = over ? n : std::min(n - 1, static_cast<int>(std::lround(elapsed / period * n)));
   if (due > cast_) timed_cast(cast_, due - cast_);
   if (cast_ >= params_.points_per_scan) finish(t);
 }

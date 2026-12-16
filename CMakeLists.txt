@@ -13,7 +13,10 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(GNUInstallDirs)
 
-find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+find_package(Eigen3 REQUIRED NO_MODULE)  # no version in the call: Eigen 5's version file would refuse "3.3"
+if(Eigen3_VERSION VERSION_LESS 3.3)
+  message(FATAL_ERROR "Eigen 3.3 or newer is required (found ${Eigen3_VERSION})")
+endif()
 include(cmake/MuJoCo.cmake)
 include(cmake/ScanPattern.cmake)
 
@@ -28,12 +31,12 @@ set_source_files_properties(src/static_bvh.cpp PROPERTIES COMPILE_OPTIONS "-ffp-
 set_target_properties(mid360 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The pattern's binary, converted at build time.
-add_executable(make_scan_pattern tools/make_scan_pattern.cpp)
-target_link_libraries(make_scan_pattern PRIVATE mid360)
+add_executable(mid360_make_scan_pattern tools/make_scan_pattern.cpp)
+target_link_libraries(mid360_make_scan_pattern PRIVATE mid360)
 add_custom_command(OUTPUT ${MID360_PATTERN_BIN}
-  COMMAND make_scan_pattern ${MID360_PATTERN_CSV} ${MID360_PATTERN_BIN}
-  DEPENDS make_scan_pattern ${MID360_PATTERN_CSV} VERBATIM)
-add_custom_target(scan_pattern ALL DEPENDS ${MID360_PATTERN_BIN})
+  COMMAND mid360_make_scan_pattern ${MID360_PATTERN_CSV} ${MID360_PATTERN_BIN}
+  DEPENDS mid360_make_scan_pattern ${MID360_PATTERN_CSV} VERBATIM)
+add_custom_target(mid360_scan_pattern ALL DEPENDS ${MID360_PATTERN_BIN})
 # for a parent project (add_subdirectory or FetchContent): where the built pattern lands
 set(MID360_PATTERN_FILE ${MID360_PATTERN_BIN} CACHE INTERNAL "The built Mid-360 scan pattern (mid360.bin)")
 
@@ -46,14 +49,21 @@ target_compile_options(mujoco_livox_mid360 PRIVATE -Wall -Wextra -Wpedantic)
 # export nothing: MuJoCo finds the plugin through its load-time registration, and a host that links mid360 itself must
 # not see two copies of its symbols
 set_target_properties(mujoco_livox_mid360 PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
-target_link_options(mujoco_livox_mid360 PRIVATE -Wl,--exclude-libs,ALL)
+include(CheckLinkerFlag)
+check_linker_flag(CXX "LINKER:--exclude-libs,ALL" MID360_LINKER_EXCLUDE_LIBS)  # GNU-style linkers
+if(MID360_LINKER_EXCLUDE_LIBS)
+  target_link_options(mujoco_livox_mid360 PRIVATE "LINKER:--exclude-libs,ALL")
+endif()
 target_compile_definitions(mujoco_livox_mid360 PRIVATE
   MID360_INSTALLED_PATTERN="${CMAKE_INSTALL_FULL_DATADIR}/mujoco_livox_mid360/mid360.bin"
   MID360_BUILD_PATTERN="${MID360_PATTERN_BIN}")
-add_dependencies(mujoco_livox_mid360 scan_pattern)
+add_dependencies(mujoco_livox_mid360 mid360_scan_pattern)
 
 # Ray-casting cost of the static tree against MuJoCo's casting alone.
 add_executable(mid360_benchmark tools/benchmark.cpp)
+if(NOT PROJECT_IS_TOP_LEVEL)  # a parent project builds the plugin and the benchmark only when it asks for them
+  set_target_properties(mujoco_livox_mid360 mid360_benchmark PROPERTIES EXCLUDE_FROM_ALL TRUE)
+endif()
 target_link_libraries(mid360_benchmark PRIVATE mid360)
 target_compile_options(mid360_benchmark PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -84,7 +94,7 @@ if(MID360_BUILD_TESTS AND BUILD_TESTING)
     target_compile_definitions(test_${name} PRIVATE
       MID360_PATTERN_BIN="${MID360_PATTERN_BIN}" MID360_PATTERN_CSV="${MID360_PATTERN_CSV}"
       MID360_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
-    add_dependencies(test_${name} scan_pattern mujoco_livox_mid360)
+    add_dependencies(test_${name} mid360_scan_pattern mujoco_livox_mid360)
     target_compile_definitions(test_${name} PRIVATE MID360_PLUGIN_PATH="$<TARGET_FILE:mujoco_livox_mid360>"
       MID360_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/examples")
     gtest_discover_tests(test_${name} DISCOVERY_TIMEOUT 60)
@@ -105,7 +115,9 @@ if(MID360_BUILD_TESTS AND BUILD_TESTING)
   add_test(NAME benchmark_rejects_bad_numbers COMMAND ${bench} --scans 5x)
   set_tests_properties(benchmark_rejects_bad_numbers PROPERTIES WILL_FAIL TRUE)
   # the plugin exports no symbols of the mid360 library
-  add_test(NAME plugin_exports_no_library_symbols
-    COMMAND sh -c "nm -D --defined-only -C $<TARGET_FILE:mujoco_livox_mid360> | grep -c 'mid360::' || true")
-  set_tests_properties(plugin_exports_no_library_symbols PROPERTIES PASS_REGULAR_EXPRESSION "^0\n")
+  if(MID360_LINKER_EXCLUDE_LIBS AND CMAKE_NM)
+    add_test(NAME plugin_exports_no_library_symbols
+      COMMAND sh -c "${CMAKE_NM} -D --defined-only -C $<TARGET_FILE:mujoco_livox_mid360> | grep -c 'mid360::' || true")
+    set_tests_properties(plugin_exports_no_library_symbols PROPERTIES PASS_REGULAR_EXPRESSION "^0\n")
+  endif()
 endif()

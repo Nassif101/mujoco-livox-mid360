@@ -25,7 +25,7 @@
     <geom name="pillar_2" type="cylinder" pos="-1 -5 2" size="0.25 2"/>
     <geom name="ramp" type="box" pos="4 -1.5 0.44" size="1.5 1 0.05" euler="0 -15 0" rgba="0.5 0.55 0.5 1"/>
     <body name="crate" pos="1 1 0.45">
-      <joint name="swing" type="slide" axis="1 0 0" stiffness="40" springref="2" damping="0.05"/>
+      <joint name="slide" type="slide" axis="1 0 0" stiffness="40" springref="2" damping="0.05"/>
       <geom name="crate" type="box" size="0.4 0.4 0.4" mass="20" rgba="0.8 0.6 0.25 1"/>
     </body>
     <body name="mast" pos="0 0 0">

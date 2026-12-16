@@ -8,4 +8,4 @@ add_executable(consumer main.cpp)
 target_link_libraries(consumer PRIVATE mid360)
 target_compile_definitions(consumer PRIVATE PATTERN="${MID360_PATTERN_FILE}"
   SCENE="${MID360_SOURCE_DIR}/test/data/scene.xml")
-add_dependencies(consumer scan_pattern)
+add_dependencies(consumer mid360_scan_pattern)

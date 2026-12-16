@@ -81,8 +81,9 @@ public:
   // the lidar as it was. Attach again to restart (after a reset, or when time goes backwards).
   void attach(const mjModel * m, const mjData * d, uint64_t seed, double t = 0.0);
   // Casts the rays due by time t from the sensor's pose in `d` (its kinematics must be current) and queues the scans
-  // that complete. Sweep: the scan's first round(points_per_scan * (t - t_start) * rate) rays are due, so each call
-  // casts the slice since the last one; a scan completes at the first call at or after t_start + 1 / rate, and the next
+  // that complete. Sweep: the scan's first round(points_per_scan * (t - t_start) * rate) rays are due (the last one only
+  // once the period is over), so each call casts the slice since the last one; a scan completes at the first call at or
+  // after t_start + 1 / rate, and the next
   // starts there (with steps that do not divide the period, scans last up to one step longer). Instant: the whole scan
   // at the first call at or after t_start + 1 / rate. Time must not go backwards (attach again to restart). Throws
   // std::logic_error before attach.

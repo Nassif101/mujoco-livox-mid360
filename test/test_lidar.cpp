@@ -279,6 +279,26 @@ TEST(Lidar, SmallScansKeepTheRate)
   }
 }
 
+TEST(Lidar, LateTimesKeepTheRate)
+{
+  // time accumulated step by step far from zero (days of simulated time) rounds by more than 1e-9 per scan
+  const Scene scene;
+  for (const auto mode : {mid360::ScanMode::Sweep, mid360::ScanMode::Instant}) {
+    auto p = params(scene, 0.0, mode);
+    p.points_per_scan = 100;
+    mid360::Lidar lidar(p, pattern());
+    double t = 300000.0;
+    lidar.attach(scene.m, scene.d, 1, t);
+    for (int k = 1; k <= 500; ++k) lidar.advance(scene.m, scene.d, t += 0.002);
+    int scans = 0;
+    while (auto scan = lidar.take_scan()) {
+      EXPECT_NEAR(scan->t_end - scan->t_start, 0.1, 1e-6) << "scan " << scan->scan;
+      ++scans;
+    }
+    EXPECT_EQ(scans, 10);
+  }
+}
+
 TEST(Lidar, NoScanIsLostBetweenReads)
 {
   const Scene scene;

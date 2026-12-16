@@ -1,4 +1,4 @@
-// make_scan_pattern IN.csv OUT.bin: Livox's scan-pattern CSV to the compact binary the lidar loads quickly.
+// mid360_make_scan_pattern IN.csv OUT.bin: Livox's scan-pattern CSV to the compact binary the lidar loads quickly.
 #include <exception>
 #include <iostream>
 
@@ -7,7 +7,7 @@
 int main(int argc, char ** argv)
 {
   if (argc != 3) {
-    std::cerr << "usage: make_scan_pattern IN.csv OUT.bin\n";
+    std::cerr << "usage: mid360_make_scan_pattern IN.csv OUT.bin\n";
     return 2;
   }
   try {

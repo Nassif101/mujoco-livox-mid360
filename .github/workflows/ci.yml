@@ -31,6 +31,7 @@ jobs:
           cmake --install build --prefix "$RUNNER_TEMP/prefix"
           find "$RUNNER_TEMP/prefix" -type f | sort
           test -f "$RUNNER_TEMP/prefix/share/mujoco_livox_mid360/mid360.bin"
+          test -f "$RUNNER_TEMP/prefix/lib/libmujoco_livox_mid360.so"
       - name: A project using the library through add_subdirectory
         run: |
           cmake -S test/consumer -B consumer-build -DMID360_SOURCE_DIR="$PWD" \
