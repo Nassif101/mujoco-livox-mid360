@@ -52,9 +52,10 @@ if(BUILD_TESTING)
     FetchContent_MakeAvailable(googletest)
   endif()
   include(GoogleTest)
-  foreach(name pattern noise static_bvh cast lidar)
+  find_package(nlohmann_json 3 REQUIRED)
+  foreach(name pattern noise static_bvh cast lidar reference)
     add_executable(test_${name} test/test_${name}.cpp)
-    target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main)
+    target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main nlohmann_json::nlohmann_json)
     target_compile_definitions(test_${name} PRIVATE
       MID360_PATTERN_BIN="${MID360_PATTERN_BIN}" MID360_PATTERN_CSV="${MID360_PATTERN_CSV}"
       MID360_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")

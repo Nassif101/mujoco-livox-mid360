@@ -18,6 +18,13 @@ TEST(Noise, MatchesTheReferenceValues)
   EXPECT_FLOAT_EQ(mid360::range_noise(99u, 3u, 5000, 1.0f), -1.7784788608551025f);
 }
 
+TEST(Noise, UniformMatchesTheReferenceValues)
+{
+  EXPECT_FLOAT_EQ(mid360::uniform(9u, 0u, 0), 0.932111263f);
+  EXPECT_FLOAT_EQ(mid360::uniform(12345u, 7u, 19999), 0.634168625f);
+  EXPECT_FLOAT_EQ(mid360::uniform(4000000000u, 123456u, 42), 0.202661395f);
+}
+
 TEST(Noise, IsStandardNormal)
 {
   constexpr int n = 200000;
