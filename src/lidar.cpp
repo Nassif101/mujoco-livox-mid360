@@ -19,15 +19,15 @@ Lidar::Lidar(LidarParams params, std::shared_ptr<const ScanPattern> pattern) : p
 {
   if (!pattern_ || pattern_->directions.empty()) throw std::invalid_argument("Lidar: the scan pattern is empty");
   const auto bad = [](const std::string & what) { return std::invalid_argument("Lidar: " + what); };
-  if (!(params_.rate_hz > 0.0)) throw bad("rate must be positive");
+  if (!(params_.rate_hz > 0.0 && std::isfinite(params_.rate_hz))) throw bad("rate must be positive and finite");
   if (params_.points_per_scan <= 0) throw bad("points_per_scan must be positive");
   if (params_.points_per_scan > static_cast<int>(pattern_->directions.size())) {
     throw bad("points_per_scan exceeds the pattern's " + std::to_string(pattern_->directions.size()) + " directions");
   }
-  if (!(params_.min_range_m >= 0.0 && params_.min_range_m < params_.max_range_m)) {
-    throw bad("the range needs 0 <= min_range < max_range");
+  if (!(params_.min_range_m >= 0.0 && params_.min_range_m < params_.max_range_m && std::isfinite(params_.max_range_m))) {
+    throw bad("the range needs 0 <= min_range < max_range, both finite");
   }
-  if (!(params_.sigma_m >= 0.0)) throw bad("sigma must be non-negative");
+  if (!(params_.sigma_m >= 0.0 && std::isfinite(params_.sigma_m))) throw bad("sigma must be non-negative and finite");
   if (!(params_.dropout >= 0.0 && params_.dropout < 1.0)) throw bad("dropout must lie in [0, 1)");
 }
 
@@ -40,15 +40,17 @@ void Lidar::attach(const mjModel * m, const mjData * d, uint64_t seed, double t)
     throw std::invalid_argument("Lidar: exclude_body " + std::to_string(params_.exclude_body) +
                                 " is not a body of the model");
   }
-  // The tree answers for the static geoms, so it cannot skip an excluded static body.
-  const bool static_excluded = params_.exclude_body >= 0 && m->body_weldid[params_.exclude_body] == 0;
-  tree_.reset();
-  if (params_.tree == TreeUse::On) {
-    if (static_excluded) throw std::runtime_error("Lidar: the tree cannot exclude a static body; set the tree to auto");
-    tree_ = std::make_shared<const StaticBvh>(m, d);  // throws naming an unsupported geom
-  } else if (params_.tree == TreeUse::Auto && !static_excluded && StaticBvh::supports(m)) {
-    tree_ = std::make_shared<const StaticBvh>(m, d);
+  if (params_.exclude_body == 0) {
+    throw std::invalid_argument("Lidar: exclude_body 0 is the world body: excluding it hides every world geom");
   }
+  // built first: a failure leaves the lidar as it was
+  std::shared_ptr<const StaticBvh> tree;
+  if (params_.tree == TreeUse::On ||
+      (params_.tree == TreeUse::Auto && StaticBvh::supports(m, params_.exclude_body))) {
+    tree = std::make_shared<const StaticBvh>(m, d, params_.exclude_body);  // throws naming an unsupported geom
+  }
+  tree_ = std::move(tree);
+  attached_ = true;
   seed32_ = static_cast<uint32_t>(seed ^ (seed >> 32));
   scan_ = 0;
   window_ = 0;
@@ -58,8 +60,9 @@ void Lidar::attach(const mjModel * m, const mjData * d, uint64_t seed, double t)
   done_.clear();
 }
 
-void Lidar::advance(const mjModel * m, mjData * d, double t, double /*dt*/)
+void Lidar::advance(const mjModel * m, mjData * d, double t)
 {
+  if (!attached_) throw std::logic_error("Lidar: advance before attach");
   const double period = 1.0 / params_.rate_hz;
   const auto timed_cast = [&](int first, int count) {
     const auto t0 = std::chrono::steady_clock::now();

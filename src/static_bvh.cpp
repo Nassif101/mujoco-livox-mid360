@@ -109,27 +109,28 @@ bool slab(const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, const Eigen::V
 
 namespace
 {
-// MuJoCo's "static": welded to the world. mj_ray skips invisible geoms; so does the tree.
-bool static_and_visible(const mjModel * m, int g)
+// MuJoCo's "static": welded to the world. mj_ray skips invisible geoms and the excluded body's; so does the tree.
+bool static_and_visible(const mjModel * m, int g, int exclude_body)
 {
-  if (m->body_weldid[m->geom_bodyid[g]] != 0) return false;
+  if (m->body_weldid[m->geom_bodyid[g]] != 0 || m->geom_bodyid[g] == exclude_body) return false;
   const float alpha = m->geom_matid[g] < 0 ? m->geom_rgba[4 * g + 3] : m->mat_rgba[4 * m->geom_matid[g] + 3];
   return alpha != 0;
 }
 }  // namespace
 
-bool StaticBvh::supports(const mjModel * m)
+bool StaticBvh::supports(const mjModel * m, int exclude_body)
 {
   for (int g = 0; g < m->ngeom; ++g) {
-    if (static_and_visible(m, g) && m->geom_type[g] != mjGEOM_BOX && m->geom_type[g] != mjGEOM_PLANE) return false;
+    if (static_and_visible(m, g, exclude_body) && m->geom_type[g] != mjGEOM_BOX && m->geom_type[g] != mjGEOM_PLANE) return false;
   }
   return true;
 }
 
-StaticBvh::StaticBvh(const mjModel * m, const mjData * d)
+StaticBvh::StaticBvh(const mjModel * m, const mjData * d, int exclude_body)
 {
+  if (exclude_body >= 0 && exclude_body < m->nbody && m->body_weldid[exclude_body] == 0) excluded_body_ = exclude_body;
   for (int g = 0; g < m->ngeom; ++g) {
-    if (!static_and_visible(m, g)) continue;
+    if (!static_and_visible(m, g, excluded_body_)) continue;
     Box b;
     b.geom = g;
     for (int i = 0; i < 3; ++i) {

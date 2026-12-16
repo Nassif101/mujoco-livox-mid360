@@ -66,7 +66,7 @@ Replay replay(mid360::ScanMode mode)
     d->mocap_pos[3 * sensor] += 0.001;
     d->mocap_pos[3 * sensor + 2] -= 0.0005;
     mj_fwdPosition(m, d);
-    lidar.advance(m, d, k * 0.002, 0.002);
+    lidar.advance(m, d, k * 0.002);
   }
   while (auto scan = lidar.take_scan()) {
     for (const int g : scan->geom) out.hits[mj_id2name(m, mjOBJ_GEOM, g) ? mj_id2name(m, mjOBJ_GEOM, g) : "?"]++;

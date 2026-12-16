@@ -185,7 +185,7 @@ struct Instance
       return;
     }
     if (t == last_time) return;  // mj_forward again at the same time: nothing is due
-    lidar.advance(m, d, t, t - last_time);
+    lidar.advance(m, d, t);
     last_time = t;
     while (auto scan = lidar.take_scan()) {
       write(m, d, *scan);

@@ -110,7 +110,7 @@ TEST(Plugin, MatchesTheLibrary)
     if (k == 0) {
       lidar.attach(model.m, model.d, 5, 0.0);
     } else {
-      lidar.advance(model.m, model.d, k * 0.002, 0.002);
+      lidar.advance(model.m, model.d, k * 0.002);
       if (auto s = lidar.take_scan()) scan = s;
     }
   });
