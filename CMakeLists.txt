@@ -14,7 +14,7 @@ include(cmake/MuJoCo.cmake)
 include(cmake/ScanPattern.cmake)
 
 # The lidar library: scan pattern, noise, ray casting.
-add_library(mid360 STATIC src/pattern.cpp src/noise.cpp src/static_bvh.cpp)
+add_library(mid360 STATIC src/pattern.cpp src/noise.cpp src/static_bvh.cpp src/cast.cpp)
 target_include_directories(mid360 PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(mid360 PUBLIC Eigen3::Eigen mujoco::mujoco)
@@ -30,6 +30,11 @@ add_custom_command(OUTPUT ${MID360_PATTERN_BIN}
 add_custom_target(scan_pattern ALL DEPENDS ${MID360_PATTERN_BIN})
 
 set(MID360_SHARE_DIR ${CMAKE_INSTALL_DATADIR}/mujoco_livox_mid360)
+# Ray-casting cost of the static tree against MuJoCo's casting alone.
+add_executable(mid360_benchmark tools/benchmark.cpp)
+target_link_libraries(mid360_benchmark PRIVATE mid360)
+target_compile_options(mid360_benchmark PRIVATE -Wall -Wextra -Wpedantic)
+
 install(FILES ${MID360_PATTERN_BIN} ${MID360_PATTERN_LICENSE} DESTINATION ${MID360_SHARE_DIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 
@@ -43,7 +48,7 @@ if(BUILD_TESTING)
     FetchContent_MakeAvailable(googletest)
   endif()
   include(GoogleTest)
-  foreach(name pattern noise static_bvh)
+  foreach(name pattern noise static_bvh cast)
     add_executable(test_${name} test/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main)
     target_compile_definitions(test_${name} PRIVATE
@@ -52,4 +57,6 @@ if(BUILD_TESTING)
     add_dependencies(test_${name} scan_pattern)
     gtest_discover_tests(test_${name} DISCOVERY_TIMEOUT 60)
   endforeach()
+  add_test(NAME benchmark_runs COMMAND mid360_benchmark --model ${CMAKE_CURRENT_SOURCE_DIR}/test/data/scene.xml
+    --site lidar --pattern ${MID360_PATTERN_BIN} --scans 2 --points 2000)
 endif()
