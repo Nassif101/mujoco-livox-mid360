@@ -393,3 +393,18 @@ TEST(Plugin, NumbersIgnoreTheLocale)
   std::setlocale(LC_NUMERIC, "C");
   EXPECT_EQ(what, "");
 }
+
+TEST(Plugin, TheExampleRuns)
+{
+  char error[1000] = "";
+  mjModel * m = mj_loadXML(MID360_EXAMPLES "/warehouse.xml", nullptr, error, sizeof error);
+  ASSERT_NE(m, nullptr) << error;
+  mjData * d = mj_makeData(m);
+  while (d->time < 0.25) mj_step(m, d);
+  const mjtNum * s = d->sensordata + m->sensor_adr[0];
+  EXPECT_GE(s[0], 1.0);         // two scans done: the latest is scan 1
+  EXPECT_GT(s[3], 3000.0);      // two walls, no roof: the upward rays escape
+  EXPECT_NE(d->qpos[0], 0.0);   // the crate swings
+  mj_deleteData(d);
+  mj_deleteModel(m);
+}

@@ -71,7 +71,8 @@ if(BUILD_TESTING)
       MID360_PATTERN_BIN="${MID360_PATTERN_BIN}" MID360_PATTERN_CSV="${MID360_PATTERN_CSV}"
       MID360_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
     add_dependencies(test_${name} scan_pattern mujoco_livox_mid360)
-    target_compile_definitions(test_${name} PRIVATE MID360_PLUGIN_PATH="$<TARGET_FILE:mujoco_livox_mid360>")
+    target_compile_definitions(test_${name} PRIVATE MID360_PLUGIN_PATH="$<TARGET_FILE:mujoco_livox_mid360>"
+      MID360_EXAMPLES="${CMAKE_CURRENT_SOURCE_DIR}/examples")
     gtest_discover_tests(test_${name} DISCOVERY_TIMEOUT 60)
   endforeach()
   # a copy of the plugin away from its build tree, for test_relocated
