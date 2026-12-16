@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 #include <mujoco/mujoco.h>
 
+#include <clocale>
 #include <cmath>
 #include <fstream>
 #include <functional>
@@ -82,6 +83,56 @@ struct Model
     }
   }
 };
+// The compile error for `xml`, or "" when it compiles.
+std::string compile_error(const std::string & xml)
+{
+  try {
+    Model model(xml);
+  } catch (const std::runtime_error & error) {
+    return error.what();
+  }
+  return "";
+}
+
+// A library lidar with `p` stepped as Model::run steps the plugin: its latest scan.
+std::optional<mid360::Scan> library_scan(Model & model, mid360::LidarParams p, uint64_t seed, int steps)
+{
+  mid360::Lidar lidar(p, mid360::load_pattern(MID360_PATTERN_BIN));
+  std::optional<mid360::Scan> scan;
+  model.run(steps, 0.002, [&](int k) {
+    if (k == 0) {
+      lidar.attach(model.m, model.d, seed, 0.0);
+    } else {
+      lidar.advance(model.m, model.d, k * 0.002);
+      while (auto s = lidar.take_scan()) scan = s;
+    }
+  });
+  return scan;
+}
+
+// The sensor's data equals the scan.
+void expect_data_is(const mjtNum * s, const mid360::Scan & scan)
+{
+  ASSERT_EQ(static_cast<size_t>(s[3]), scan.points.size());
+  EXPECT_EQ(s[0], scan.scan);
+  EXPECT_EQ(s[1], scan.t_start);
+  EXPECT_EQ(s[2], scan.t_end);
+  for (size_t i = 0; i < scan.points.size(); ++i) {
+    const mjtNum * point = s + 4 + 5 * i;
+    ASSERT_EQ(point[0], scan.points[i].x()) << i;
+    ASSERT_EQ(point[1], scan.points[i].y()) << i;
+    ASSERT_EQ(point[2], scan.points[i].z()) << i;
+    ASSERT_EQ(point[3], scan.dt[i]) << i;
+    ASSERT_EQ(point[4], scan.geom[i]) << i;
+  }
+}
+
+// The header is zeros and every slot empty (geom -1).
+void expect_empty(const mjtNum * s, int capacity)
+{
+  for (int i = 0; i < 4; ++i) EXPECT_EQ(s[i], 0.0) << "header " << i;
+  for (int i = 0; i < capacity; ++i) ASSERT_EQ(s[4 + 5 * i + 4], -1.0) << "slot " << i;
+}
 }  // namespace
 
 TEST(Plugin, PublishesAScan)
@@ -95,6 +146,7 @@ TEST(Plugin, PublishesAScan)
   EXPECT_GT(s[3], 1000.0);           // points
   // unused slots: zeros with geom -1
   const int n = static_cast<int>(s[3]);
+  ASSERT_LT(n, 20000);
   EXPECT_EQ(s[4 + 5 * n + 4], -1.0);
   EXPECT_EQ(s[4 + 5 * 19999 + 4], -1.0);
 }
@@ -104,28 +156,43 @@ TEST(Plugin, MatchesTheLibrary)
   Model model(with_lidars({{"lidar", {{"seed", "5"}}}}));
   mid360::LidarParams p;
   p.site = mj_name2id(model.m, mjOBJ_SITE, "lidar");
-  mid360::Lidar lidar(p, mid360::load_pattern(MID360_PATTERN_BIN));
-  std::optional<mid360::Scan> scan;
-  model.run(60, 0.002, [&](int k) {
-    if (k == 0) {
-      lidar.attach(model.m, model.d, 5, 0.0);
-    } else {
-      lidar.advance(model.m, model.d, k * 0.002);
-      if (auto s = lidar.take_scan()) scan = s;
-    }
-  });
+  const auto scan = library_scan(model, p, 5, 60);
   ASSERT_TRUE(scan);
-  const mjtNum * s = model.data();
-  ASSERT_EQ(static_cast<size_t>(s[3]), scan->points.size());
-  EXPECT_EQ(s[1], scan->t_start);
-  EXPECT_EQ(s[2], scan->t_end);
+  expect_data_is(model.data(), *scan);
+}
+
+TEST(Plugin, OtherAttributesMatchTheLibrary)
+{
+  // a pod inside a 0.3 m shell on its own body (excluded), next to a post 0.15 m away (inside the minimum range); every
+  // attribute but the pattern and the tree set away from its default, and the same parameters in the library
+  const std::string pod = R"(<body name="pod" mocap="true" pos="-2 2 1.2"><site name="pod"/>
+    <geom name="shell" type="box" size="0.3 0.3 0.3" contype="0" conaffinity="0"/></body>
+    <geom name="post" type="box" pos="-1.8 2 1.2" size="0.05 0.05 0.5"/>)";
+  Model model(with_lidars({{"pod",
+                            {{"points_per_scan", "3000"}, {"rate", "20"}, {"min_range", "0.35"}, {"max_range", "8"},
+                             {"sigma", "0.05"}, {"dropout", "0.2"}, {"seed", "99"}, {"mode", "instant"},
+                             {"exclude_parent_body", "true"}}}},
+                          pod));
+  mid360::LidarParams p;
+  p.site = mj_name2id(model.m, mjOBJ_SITE, "pod");
+  p.points_per_scan = 3000;
+  p.rate_hz = 20;
+  p.min_range_m = 0.35;
+  p.max_range_m = 8;
+  p.sigma_m = 0.05;
+  p.dropout = 0.2;
+  p.mode = mid360::ScanMode::Instant;
+  p.exclude_body = mj_name2id(model.m, mjOBJ_BODY, "pod");
+  const auto scan = library_scan(model, p, 99, 30);  // the 20 Hz scan completes at 0.05 s
+  ASSERT_TRUE(scan);
+  EXPECT_GT(scan->points.size(), 1000u);
+  expect_data_is(model.data(), *scan);
+  // the ranges the attributes allow, and neither the shell nor the post
+  const int shell = mj_name2id(model.m, mjOBJ_GEOM, "shell");
   for (size_t i = 0; i < scan->points.size(); ++i) {
-    const mjtNum * point = s + 4 + 5 * i;
-    ASSERT_EQ(point[0], scan->points[i].x()) << i;
-    ASSERT_EQ(point[1], scan->points[i].y()) << i;
-    ASSERT_EQ(point[2], scan->points[i].z()) << i;
-    ASSERT_EQ(point[3], scan->dt[i]) << i;
-    ASSERT_EQ(point[4], scan->geom[i]) << i;
+    ASSERT_NE(scan->geom[i], shell);
+    const double r = scan->points[i].cast<double>().norm();
+    ASSERT_TRUE(r > 0.35 && r < 8.0) << r;
   }
 }
 
@@ -155,7 +222,10 @@ TEST(Plugin, BadAttributeFailsNamingIt)
          {"pattern", "/no/such/pattern.bin", "/no/such/pattern.bin"},
          {"points_per_scan", "many", "points_per_scan"},
          {"tree", "always", "tree"},
-         {"dropout", "1.5", "dropout"}}) {
+         {"dropout", "1.5", "dropout"},
+         {"points_per_scan", "100000000", "points_per_scan"},
+         {"points_per_scan", "429496730", "points_per_scan"},
+         {"rate", "0,5", "rate"}}) {
     std::string what;
     try {
       Model model(with_lidars({{"lidar", {{key, value}}}}));
@@ -167,17 +237,37 @@ TEST(Plugin, BadAttributeFailsNamingIt)
   }
 }
 
+TEST(Plugin, LoadFailsForSettingsThatCannotWork)
+{
+  // the tree on a model with a sphere among the static geoms
+  auto what = compile_error(with_lidars({{"lidar", {{"tree", "on"}}}}, R"(<geom name="ball" type="sphere" pos="2 2 1" size="0.3"/>)"));
+  EXPECT_NE(what.find("tree"), std::string::npos) << what;
+  EXPECT_NE(what.find("ball"), std::string::npos) << what;
+  // excluding the parent body of a site on the world body would hide every world geom
+  what = compile_error(with_lidars({{"fixed", {{"exclude_parent_body", "true"}}}}, R"(<site name="fixed" pos="0 0 1"/>)"));
+  EXPECT_NE(what.find("exclude_parent_body"), std::string::npos) << what;
+  // MuJoCo's sensor cutoff would clip the scan index, the times and the geom ids
+  auto xml = with_lidars({{"lidar", {}}});
+  xml.replace(xml.find("objname=\"lidar\">"), 16, "objname=\"lidar\" cutoff=\"1\">");
+  what = compile_error(xml);
+  EXPECT_NE(what.find("cutoff"), std::string::npos) << what;
+}
+
 TEST(Plugin, TwoLidars)
 {
-  Model model(with_lidars({{"lidar", {}}, {"second", {{"points_per_scan", "1000"}}}},
+  Model model(with_lidars({{"lidar", {}}, {"second", {{"points_per_scan", "1000"}, {"rate", "20"}, {"seed", "4"}}}},
                           R"(<body name="mast" mocap="true" pos="2 -2 2"><site name="second"/></body>)"));
   EXPECT_EQ(model.m->sensor_dim[0], 4 + 5 * 20000);
   EXPECT_EQ(model.m->sensor_dim[1], 4 + 5 * 1000);
-  model.run(60);
-  const mjtNum *a = model.data(0), *b = model.data(1);
-  ASSERT_GT(a[3], 0.0);
-  ASSERT_GT(b[3], 0.0);
-  EXPECT_NE(a[4], b[4]);  // different sites see different first points
+  mid360::LidarParams p;
+  p.site = mj_name2id(model.m, mjOBJ_SITE, "second");
+  p.points_per_scan = 1000;
+  p.rate_hz = 20;
+  const auto second = library_scan(model, p, 4, 60);  // the plugin steps along: both lidars run
+  ASSERT_TRUE(second);
+  expect_data_is(model.data(1), *second);
+  EXPECT_EQ(model.data(0)[0], 0.0);  // the first: one 10 Hz scan by 0.12 s
+  EXPECT_GT(model.data(0)[3], 1000.0);
 }
 
 TEST(Plugin, ResetRestarts)
@@ -186,8 +276,38 @@ TEST(Plugin, ResetRestarts)
   model.run(130);  // two scans: the latest is scan 1
   EXPECT_EQ(model.data()[0], 1.0);
   mj_resetData(model.m, model.d);
+  mj_forward(model.m, model.d);
+  expect_empty(model.data(), 20000);
   model.run(60);
   EXPECT_EQ(model.data()[0], 0.0);  // scan 0 again
+}
+
+TEST(Plugin, ResetToALaterKeyframeRestarts)
+{
+  // a keyframe at t = 10: time goes forwards, so only the reset itself can restart the lidar
+  auto xml = with_lidars({{"lidar", {}}});
+  xml.insert(xml.rfind("</mujoco>"), R"(<keyframe><key name="later" time="10"/></keyframe>)");
+  Model model(xml);
+  model.run(130);
+  mj_resetDataKeyframe(model.m, model.d, 0);
+  for (int k = 0; k <= 60; ++k) {
+    model.d->time = 10.0 + k * 0.002;
+    mj_forward(model.m, model.d);
+  }
+  EXPECT_EQ(model.data()[0], 0.0);
+  EXPECT_DOUBLE_EQ(model.data()[1], 10.0);
+}
+
+TEST(Plugin, TimeGoingBackwardsClearsTheData)
+{
+  // mj_setState does not hold the lidar (it has no MuJoCo state): setting the time back restarts it, and the data of
+  // the abandoned run is gone
+  Model model(with_lidars({{"lidar", {}}}));
+  model.run(130);
+  ASSERT_GT(model.data()[3], 0.0);
+  model.d->time = 0.0;
+  mj_forward(model.m, model.d);
+  expect_empty(model.data(), 20000);
 }
 
 TEST(Plugin, CopyContinues)
@@ -205,4 +325,71 @@ TEST(Plugin, CopyContinues)
   EXPECT_GT(a[3], 0.0);
   for (int i = 0; i < dim; ++i) ASSERT_EQ(a[i], b[i]) << i;
   mj_deleteData(copy);
+}
+
+TEST(Plugin, CopyIntoExistingDataAndOntoItself)
+{
+  Model model(with_lidars({{"lidar", {}}}));
+  mjData * other = mj_makeData(model.m);
+  model.run(30);
+  mj_copyData(other, model.m, model.d);
+  mj_copyData(model.d, model.m, model.d);
+  for (int k = 31; k <= 80; ++k) {
+    model.d->time = other->time = k * 0.002;
+    mj_forward(model.m, model.d);
+    mj_forward(model.m, other);
+  }
+  const mjtNum *a = model.data(), *b = other->sensordata + model.m->sensor_adr[0];
+  EXPECT_GT(a[3], 0.0);
+  for (int i = 0; i < model.m->sensor_dim[0]; ++i) ASSERT_EQ(a[i], b[i]) << i;
+  mj_deleteData(other);
+}
+
+TEST(Plugin, VisualizeLeavesRoomForTheModel)
+{
+  Model model(with_lidars({{"lidar", {}}}));
+  mjvScene scene;
+  mjv_defaultScene(&scene);
+  mjv_makeScene(model.m, &scene, 200);
+  mjvOption option;
+  mjv_defaultOption(&option);
+  mjvCamera camera;
+  mjv_defaultCamera(&camera);
+  mjvPerturb perturb;
+  mjv_defaultPerturb(&perturb);
+  model.run(60);
+  const auto count = [&] {
+    int points = 0, model_geoms = 0;
+    for (int i = 0; i < scene.ngeom; ++i) {
+      const mjvGeom & g = scene.geoms[i];
+      if (g.type == mjGEOM_SPHERE && g.category == mjCAT_DECOR) {
+        ++points;
+        EXPECT_EQ(g.objtype, mjOBJ_UNKNOWN);  // as MuJoCo's own sensor plugins mark theirs, nothing left from before
+        EXPECT_EQ(g.objid, 0);                // the sensor's id
+      } else if (g.objtype == mjOBJ_GEOM) {
+        ++model_geoms;
+      }
+    }
+    return std::make_pair(points, model_geoms);
+  };
+  option.flags[mjVIS_RANGEFINDER] = 0;
+  mjv_updateScene(model.m, model.d, &option, &perturb, &camera, mjCAT_ALL, &scene);
+  EXPECT_EQ(count().first, 0);
+  option.flags[mjVIS_RANGEFINDER] = 1;
+  mjv_updateScene(model.m, model.d, &option, &perturb, &camera, mjCAT_ALL, &scene);
+  const auto [points, model_geoms] = count();
+  EXPECT_GT(points, 0);
+  EXPECT_LE(points, 100);  // at most half the scene
+  EXPECT_EQ(model_geoms, model.m->ngeom);
+  mjv_freeScene(&scene);
+}
+
+TEST(Plugin, NumbersIgnoreTheLocale)
+{
+  if (!std::setlocale(LC_NUMERIC, "de_DE.UTF-8") && !std::setlocale(LC_NUMERIC, "de_DE")) {
+    GTEST_SKIP() << "no German locale here";
+  }
+  const auto what = compile_error(with_lidars({{"lidar", {{"rate", "12.5"}}}}));
+  std::setlocale(LC_NUMERIC, "C");
+  EXPECT_EQ(what, "");
 }

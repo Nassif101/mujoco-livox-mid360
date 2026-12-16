@@ -6,13 +6,24 @@
 //     <config key="points_per_scan" value="20000"/></plugin></sensor>
 //
 // sensordata (dimension 4 + 5 * points_per_scan): [scan index, t_start, t_end, n_points], then per point
-// [x, y, z, dt, geom] in the site's frame at the point's cast time; unused slots hold zeros and geom -1. Before the
-// first scan completes, the header is all zeros.
+// [x, y, z, dt, geom] in the site's frame at the point's cast time; unused slots hold zeros and geom -1. Until the first
+// scan of a run completes, the header is all zeros and every slot is unused.
+//
+// A run starts at the first computation, after a reset and whenever time goes backwards. The lidar keeps no MuJoCo
+// state (nstate 0): mj_getState and mj_setState do not save or restore it, and setting the time back restarts it.
+//
+// The pattern attribute's path is read as given (a relative path from the working directory). Without it the plugin
+// looks for mid360.bin next to its own library, then in ../share/mujoco_livox_mid360/ from there, then where it was
+// installed, then in its build tree.
 #include <mujoco/mujoco.h>
 
+#include <dlfcn.h>
+
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -21,13 +32,17 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
+#include <vector>
 
 #include "mid360/lidar.hpp"
 #include "mid360/pattern.hpp"
+#include "mid360/static_bvh.hpp"
 
 namespace
 {
 constexpr const char * kName = "mujoco_livox_mid360.lidar";
+constexpr int kMaxPoints = 800000;  // the Mid-360 pattern's directions
 constexpr const char * kAttributes[] = {"pattern", "points_per_scan", "rate",  "min_range",           "max_range",
                                         "sigma",   "dropout",         "seed",  "mode",                "tree",
                                         "exclude_parent_body",        "visualize_points"};
@@ -43,14 +58,9 @@ double number(const mjModel * m, int instance, const char * key, double fallback
 {
   const auto text = attribute(m, instance, key, "");
   if (text.empty()) return fallback;
-  size_t used = 0;
-  double value = 0.0;
-  try {
-    value = std::stod(text, &used);
-  } catch (const std::exception &) {
-    used = 0;
-  }
-  if (used != text.size() || !std::isfinite(value)) {
+  double value = 0.0;  // from_chars: the C locale's numbers whatever the process's locale
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (error != std::errc() || end != text.data() + text.size() || !std::isfinite(value)) {
     throw std::invalid_argument(std::string("attribute ") + key + " is not a number: " + text);
   }
   return value;
@@ -65,13 +75,35 @@ int integer(const mjModel * m, int instance, const char * key, int fallback)
   return static_cast<int>(value);
 }
 
-// The pattern file: the attribute, else the installed pattern, else the build tree's.
+// The directory of this plugin's library file.
+std::string library_directory()
+{
+  Dl_info info;
+  if (!dladdr(reinterpret_cast<void *>(&library_directory), &info) || !info.dli_fname) return "";
+  const std::string file = info.dli_fname;
+  const auto slash = file.rfind('/');
+  return slash == std::string::npos ? "." : file.substr(0, slash);
+}
+
+// The pattern file: the attribute, else the first of the default places that holds one.
 std::string pattern_path(const mjModel * m, int instance)
 {
   const auto path = attribute(m, instance, "pattern", "");
   if (!path.empty()) return path;
-  if (std::ifstream(MID360_INSTALLED_PATTERN).good()) return MID360_INSTALLED_PATTERN;
-  return MID360_BUILD_PATTERN;
+  std::vector<std::string> places;
+  const auto here = library_directory();
+  if (!here.empty()) {
+    places.push_back(here + "/mid360.bin");
+    places.push_back(here + "/../share/mujoco_livox_mid360/mid360.bin");
+  }
+  places.push_back(MID360_INSTALLED_PATTERN);
+  places.push_back(MID360_BUILD_PATTERN);
+  std::string looked;
+  for (const auto & place : places) {
+    if (std::ifstream(place).good()) return place;
+    looked += (looked.empty() ? "" : ", ") + place;
+  }
+  throw std::invalid_argument("attribute pattern not set and no mid360.bin found (looked in " + looked + ")");
 }
 
 // Patterns are loaded once per path and shared by every lidar and mjData.
@@ -112,15 +144,22 @@ struct Instance
   int visualize_points = 2000;
   mid360::Lidar lidar;
   bool attached = false;
+  bool warned = false;  // one warning per run for a failing computation
   double last_time = 0.0;
   std::optional<mid360::Scan> latest;  // for visualize
 
   static Instance create(const mjModel * m, int instance)
   {
     const int sensor = sensor_of(m, instance);
+    if (m->sensor_cutoff[sensor] > 0) {
+      throw std::invalid_argument("the sensor's cutoff must be 0: it would clip the scan index, the times and the geom ids");
+    }
     mid360::LidarParams p;
     p.site = m->sensor_objid[sensor];
     p.points_per_scan = integer(m, instance, "points_per_scan", p.points_per_scan);
+    if (p.points_per_scan > kMaxPoints) {
+      throw std::invalid_argument("attribute points_per_scan must be at most " + std::to_string(kMaxPoints));
+    }
     p.rate_hz = number(m, instance, "rate", p.rate_hz);
     p.min_range_m = number(m, instance, "min_range", p.min_range_m);
     p.max_range_m = number(m, instance, "max_range", p.max_range_m);
@@ -134,7 +173,22 @@ struct Instance
     p.tree = tree == "on" ? mid360::TreeUse::On : tree == "off" ? mid360::TreeUse::Off : mid360::TreeUse::Auto;
     const auto exclude = attribute(m, instance, "exclude_parent_body", "false");
     if (exclude != "true" && exclude != "false") throw std::invalid_argument("attribute exclude_parent_body must be true or false");
-    if (exclude == "true") p.exclude_body = m->site_bodyid[p.site];
+    if (exclude == "true") {
+      p.exclude_body = m->site_bodyid[p.site];
+      if (p.exclude_body == 0) {
+        throw std::invalid_argument("attribute exclude_parent_body: the site is on the world body, and excluding it "
+                                    "would hide every world geom");
+      }
+    }
+    if (p.tree == mid360::TreeUse::On) {
+      const int g = mid360::StaticBvh::first_unsupported(m, p.exclude_body);
+      if (g >= 0) {
+        const char * name = mj_id2name(m, mjOBJ_GEOM, g);
+        throw std::invalid_argument("attribute tree is on, but static geom " +
+                                    std::string(name ? name : "id " + std::to_string(g)) +
+                                    " is neither a box nor a plane (use auto or off)");
+      }
+    }
     const int seed = integer(m, instance, "seed", 0);
     if (seed < 0) throw std::invalid_argument("attribute seed must be non-negative");
     const int visualize = integer(m, instance, "visualize_points", 2000);
@@ -149,24 +203,33 @@ struct Instance
     return Instance{sensor, static_cast<uint64_t>(seed), visualize, mid360::Lidar(p, pattern)};
   }
 
-  // The latest completed scan into the sensor's data.
-  void write(const mjModel * m, mjData * d, const mid360::Scan & scan) const
+  // The latest completed scan into the sensor's data, or (nullptr) the empty layout.
+  void write(const mjModel * m, mjData * d, const mid360::Scan * scan) const
   {
     mjtNum * out = d->sensordata + m->sensor_adr[sensor];
     const int capacity = (m->sensor_dim[sensor] - 4) / 5;
-    const int n = std::min(capacity, static_cast<int>(scan.points.size()));
-    out[0] = scan.scan;
-    out[1] = scan.t_start;
-    out[2] = scan.t_end;
+    if (!scan) {
+      out[0] = out[1] = out[2] = out[3] = 0.0;
+      for (int i = 0; i < capacity; ++i) {
+        mjtNum * point = out + 4 + 5 * i;
+        point[0] = point[1] = point[2] = point[3] = 0.0;
+        point[4] = -1.0;
+      }
+      return;
+    }
+    const int n = std::min(capacity, static_cast<int>(scan->points.size()));
+    out[0] = scan->scan;
+    out[1] = scan->t_start;
+    out[2] = scan->t_end;
     out[3] = n;
     for (int i = 0; i < capacity; ++i) {
       mjtNum * point = out + 4 + 5 * i;
       if (i < n) {
-        point[0] = scan.points[i].x();
-        point[1] = scan.points[i].y();
-        point[2] = scan.points[i].z();
-        point[3] = scan.dt[i];
-        point[4] = scan.geom[i];
+        point[0] = scan->points[i].x();
+        point[1] = scan->points[i].y();
+        point[2] = scan->points[i].z();
+        point[3] = scan->dt[i];
+        point[4] = scan->geom[i];
       } else {
         point[0] = point[1] = point[2] = point[3] = 0.0;
         point[4] = -1.0;
@@ -177,38 +240,48 @@ struct Instance
   void compute(const mjModel * m, mjData * d)
   {
     const double t = d->time;
-    // the first compute, or time going backwards (a reset): a new run from now
+    // the first compute, a reset, or time going backwards: a new run from now, the old run's data gone
     if (!attached || t < last_time) {
       lidar.attach(m, d, seed, t);
       attached = true;
       last_time = t;
+      latest.reset();
+      write(m, d, nullptr);
       return;
     }
     if (t == last_time) return;  // mj_forward again at the same time: nothing is due
     lidar.advance(m, d, t);
     last_time = t;
     while (auto scan = lidar.take_scan()) {
-      write(m, d, *scan);
+      write(m, d, &*scan);
       latest = std::move(*scan);
     }
   }
 
+  // Up to visualize_points of the latest scan as spheres, and at most half the scene's free geoms: MuJoCo draws the
+  // plugins' geoms before the model's.
   void visualize(const mjvOption * opt, mjvScene * scn) const
   {
     if (!latest || visualize_points == 0 || !(opt->flags[mjVIS_RANGEFINDER])) return;
     const auto & scan = *latest;
     const size_t n = scan.points.size();
-    const size_t stride = std::max<size_t>(1, (n + visualize_points - 1) / visualize_points);
-    const float rgba[4] = {1.0f, 0.55f, 0.1f, 1.0f};
-    const mjtNum size[3] = {0.015, 0.0, 0.0};
+    const size_t budget = std::min<size_t>(visualize_points, std::max(0, scn->maxgeom - scn->ngeom) / 2);
+    if (budget == 0 || n == 0) return;
+    const size_t stride = (n + budget - 1) / budget;
+    const float rgba[4] = {0.15f, 0.85f, 1.0f, 1.0f};
+    const mjtNum size[3] = {0.022, 0.0, 0.0};
     for (const auto & batch : scan.batches) {
       for (int i = batch.first_point; i < batch.first_point + batch.points; ++i) {
         if (i % stride != 0) continue;
         if (scn->ngeom >= scn->maxgeom) return;
         const Eigen::Vector3d world = batch.sensor_position + batch.sensor_rotation * scan.points[i].cast<double>();
-        mjvGeom * geom = scn->geoms + scn->ngeom++;
+        mjvGeom * geom = scn->geoms + scn->ngeom;
+        std::memset(geom, 0, sizeof(mjvGeom));
         mjv_initGeom(geom, mjGEOM_SPHERE, size, world.data(), nullptr, rgba);
+        geom->objtype = mjOBJ_UNKNOWN;
+        geom->objid = sensor;
         geom->category = mjCAT_DECOR;
+        geom->segid = scn->ngeom++;
       }
     }
   }
@@ -229,7 +302,8 @@ void register_plugin()
   plugin.nsensordata = +[](const mjModel * m, int instance, int) {
     // an invalid value fails in init, which names it
     try {
-      return 4 + 5 * std::max(1, integer(m, instance, "points_per_scan", 20000));
+      const int points = integer(m, instance, "points_per_scan", mid360::LidarParams{}.points_per_scan);
+      return points >= 1 && points <= kMaxPoints ? 4 + 5 * points : 4 + 5;
     } catch (const std::exception &) {
       return 4 + 5;
     }
@@ -248,19 +322,30 @@ void register_plugin()
     d->plugin_data[instance] = 0;
   };
   plugin.copy = +[](mjData * dest, const mjModel *, const mjData * src, int instance) {
+    if (dest == src) return;
+    Instance * copy = nullptr;
+    try {
+      copy = new Instance(*of(src, instance));
+    } catch (const std::exception & error) {
+      mju_error("%s: copying the lidar failed: %s", kName, error.what());
+      return;
+    }
     delete of(dest, instance);
-    dest->plugin_data[instance] = reinterpret_cast<uintptr_t>(new Instance(*of(src, instance)));
+    dest->plugin_data[instance] = reinterpret_cast<uintptr_t>(copy);
   };
   plugin.reset = +[](const mjModel *, mjtNum *, void * plugin_data, int) {
     auto * instance = reinterpret_cast<Instance *>(plugin_data);
     instance->attached = false;
+    instance->warned = false;
     instance->latest.reset();
   };
   plugin.compute = +[](const mjModel * m, mjData * d, int instance, int) {
+    Instance * lidar = of(d, instance);
     try {
-      of(d, instance)->compute(m, d);
+      lidar->compute(m, d);
     } catch (const std::exception & error) {
-      mju_warning("%s: %s", kName, error.what());
+      if (!lidar->warned) mju_warning("%s: %s", kName, error.what());
+      lidar->warned = true;
     }
   };
   plugin.visualize = +[](const mjModel *, mjData * d, const mjvOption * opt, mjvScene * scn, int instance) {

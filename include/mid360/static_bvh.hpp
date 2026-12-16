@@ -15,7 +15,9 @@ class StaticBvh
 public:
   // Whether every visible static geom of `m`, apart from those of `exclude_body`, is a box or a plane (the geoms the
   // tree takes).
-  static bool supports(const mjModel * m, int exclude_body = -1);
+  static bool supports(const mjModel * m, int exclude_body = -1) { return first_unsupported(m, exclude_body) < 0; }
+  // The first visible static geom (apart from those of `exclude_body`) that is neither a box nor a plane, or -1.
+  static int first_unsupported(const mjModel * m, int exclude_body = -1);
   // The static geoms of `m` at their poses in `d` (kinematics computed), apart from those of `exclude_body` (-1: none).
   // Throws std::runtime_error for a visible static geom that is neither a box nor a plane.
   StaticBvh(const mjModel * m, const mjData * d, int exclude_body = -1);

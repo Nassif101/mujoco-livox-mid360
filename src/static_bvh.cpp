@@ -118,12 +118,12 @@ bool static_and_visible(const mjModel * m, int g, int exclude_body)
 }
 }  // namespace
 
-bool StaticBvh::supports(const mjModel * m, int exclude_body)
+int StaticBvh::first_unsupported(const mjModel * m, int exclude_body)
 {
   for (int g = 0; g < m->ngeom; ++g) {
-    if (static_and_visible(m, g, exclude_body) && m->geom_type[g] != mjGEOM_BOX && m->geom_type[g] != mjGEOM_PLANE) return false;
+    if (static_and_visible(m, g, exclude_body) && m->geom_type[g] != mjGEOM_BOX && m->geom_type[g] != mjGEOM_PLANE) return g;
   }
-  return true;
+  return -1;
 }
 
 StaticBvh::StaticBvh(const mjModel * m, const mjData * d, int exclude_body)

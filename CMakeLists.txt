@@ -64,7 +64,7 @@ if(BUILD_TESTING)
   endif()
   include(GoogleTest)
   find_package(nlohmann_json 3 REQUIRED)
-  foreach(name pattern noise static_bvh cast lidar reference plugin)
+  foreach(name pattern noise static_bvh cast lidar reference plugin relocated)
     add_executable(test_${name} test/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main nlohmann_json::nlohmann_json)
     target_compile_definitions(test_${name} PRIVATE
@@ -74,6 +74,13 @@ if(BUILD_TESTING)
     target_compile_definitions(test_${name} PRIVATE MID360_PLUGIN_PATH="$<TARGET_FILE:mujoco_livox_mid360>")
     gtest_discover_tests(test_${name} DISCOVERY_TIMEOUT 60)
   endforeach()
+  # a copy of the plugin away from its build tree, for test_relocated
+  set(MID360_RELOCATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/relocated)
+  add_custom_command(TARGET mujoco_livox_mid360 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${MID360_RELOCATED_DIR}/lib
+    COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:mujoco_livox_mid360> ${MID360_RELOCATED_DIR}/lib/)
+  target_compile_definitions(test_relocated PRIVATE MID360_RELOCATED_DIR="${MID360_RELOCATED_DIR}"
+    MID360_PLUGIN_NAME="$<TARGET_FILE_NAME:mujoco_livox_mid360>")
   set(bench mid360_benchmark --model ${CMAKE_CURRENT_SOURCE_DIR}/test/data/scene.xml --site lidar
     --pattern ${MID360_PATTERN_BIN} --scans 2 --points 2000)
   add_test(NAME benchmark_runs COMMAND ${bench})
