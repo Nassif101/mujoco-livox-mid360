@@ -71,6 +71,8 @@ public:
   // Throws std::invalid_argument naming the parameter for a non-positive rate or points_per_scan, points_per_scan above
   // the pattern's size, min_range_m >= max_range_m or a negative range, a negative sigma_m, or dropout outside [0, 1).
   Lidar(LidarParams params, ScanPattern pattern);
+  // The same with a shared pattern: copies of a lidar (and lidars of several mjData) share its directions.
+  Lidar(LidarParams params, std::shared_ptr<const ScanPattern> pattern);
   // A new run from time t on the model: scan 0, the window at the pattern's start, the first scan due at
   // t + 1 / rate. `d` holds the static geoms' poses (kinematics computed): the tree is built from them. Throws
   // std::invalid_argument for a site or exclude_body not in the model, and std::runtime_error for TreeUse::On on a
@@ -88,8 +90,8 @@ private:
   void finish(double t);
 
   LidarParams params_;
-  ScanPattern pattern_;
-  std::shared_ptr<const StaticBvh> tree_;  // shared: copies of a lidar (mjData copies) share the immutable tree
+  std::shared_ptr<const ScanPattern> pattern_;  // immutable, shared by copies
+  std::shared_ptr<const StaticBvh> tree_;      // immutable, shared by copies
   uint32_t seed32_ = 0;
   uint32_t scan_ = 0;
   long window_ = 0;  // the pattern index of the scan's first ray

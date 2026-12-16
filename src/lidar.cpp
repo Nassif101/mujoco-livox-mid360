@@ -10,13 +10,19 @@
 
 namespace mid360
 {
-Lidar::Lidar(LidarParams params, ScanPattern pattern) : params_(params), pattern_(std::move(pattern))
+Lidar::Lidar(LidarParams params, ScanPattern pattern)
+: Lidar(params, std::make_shared<const ScanPattern>(std::move(pattern)))
 {
+}
+
+Lidar::Lidar(LidarParams params, std::shared_ptr<const ScanPattern> pattern) : params_(params), pattern_(std::move(pattern))
+{
+  if (!pattern_ || pattern_->directions.empty()) throw std::invalid_argument("Lidar: the scan pattern is empty");
   const auto bad = [](const std::string & what) { return std::invalid_argument("Lidar: " + what); };
   if (!(params_.rate_hz > 0.0)) throw bad("rate must be positive");
   if (params_.points_per_scan <= 0) throw bad("points_per_scan must be positive");
-  if (params_.points_per_scan > static_cast<int>(pattern_.directions.size())) {
-    throw bad("points_per_scan exceeds the pattern's " + std::to_string(pattern_.directions.size()) + " directions");
+  if (params_.points_per_scan > static_cast<int>(pattern_->directions.size())) {
+    throw bad("points_per_scan exceeds the pattern's " + std::to_string(pattern_->directions.size()) + " directions");
   }
   if (!(params_.min_range_m >= 0.0 && params_.min_range_m < params_.max_range_m)) {
     throw bad("the range needs 0 <= min_range < max_range");
@@ -90,9 +96,9 @@ void Lidar::cast(const mjModel * m, mjData * d, int first, int count, double t)
   vec_.resize(3 * static_cast<size_t>(count));
   dist_.resize(count);
   geomid_.resize(count);
-  const long size = static_cast<long>(pattern_.directions.size());
+  const long size = static_cast<long>(pattern_->directions.size());
   for (int k = 0; k < count; ++k) {
-    const Eigen::Vector3d dir = R * pattern_.directions[(window_ + first + k) % size];
+    const Eigen::Vector3d dir = R * pattern_->directions[(window_ + first + k) % size];
     for (int i = 0; i < 3; ++i) vec_[3 * k + i] = dir(i);
   }
   cast_rays(m, d, origin.data(), vec_.data(), count, tree_.get(), params_.max_range_m, params_.exclude_body,
@@ -115,7 +121,7 @@ void Lidar::cast(const mjModel * m, mjData * d, int first, int count, double t)
     // the range before and after the noise must lie strictly inside (min, max)
     if (!(min_r < distance && distance < max_r && min_r < noised && noised < max_r)) continue;
     if (params_.dropout > 0.0 && uniform(seed32_, scan_, ray) < params_.dropout) continue;
-    const Eigen::Vector3d local = pattern_.directions[(window_ + ray) % size];
+    const Eigen::Vector3d local = pattern_->directions[(window_ + ray) % size];
     current_.points.push_back((local * static_cast<double>(noised)).cast<float>());
     current_.dt.push_back(static_cast<float>(t - t_start_));
     current_.ray.push_back(ray);
@@ -134,7 +140,7 @@ void Lidar::finish(double t)
   done_.push_back(std::move(current_));
   current_ = Scan{};
   ++scan_;
-  window_ = (window_ + params_.points_per_scan) % static_cast<long>(pattern_.directions.size());
+  window_ = (window_ + params_.points_per_scan) % static_cast<long>(pattern_->directions.size());
   cast_ = 0;
   t_start_ = t;
 }

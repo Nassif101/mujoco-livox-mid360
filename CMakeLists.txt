@@ -32,6 +32,17 @@ add_custom_command(OUTPUT ${MID360_PATTERN_BIN}
 add_custom_target(scan_pattern ALL DEPENDS ${MID360_PATTERN_BIN})
 
 set(MID360_SHARE_DIR ${CMAKE_INSTALL_DATADIR}/mujoco_livox_mid360)
+# The MuJoCo sensor plugin: applications load it with mj_loadPluginLibrary (MuJoCo's simulate loads every library in
+# its bin/mujoco_plugin/ directory).
+add_library(mujoco_livox_mid360 SHARED src/plugin.cpp)
+target_link_libraries(mujoco_livox_mid360 PRIVATE mid360)
+target_compile_options(mujoco_livox_mid360 PRIVATE -Wall -Wextra -Wpedantic)
+target_compile_definitions(mujoco_livox_mid360 PRIVATE
+  MID360_INSTALLED_PATTERN="${CMAKE_INSTALL_FULL_DATADIR}/mujoco_livox_mid360/mid360.bin"
+  MID360_BUILD_PATTERN="${MID360_PATTERN_BIN}")
+add_dependencies(mujoco_livox_mid360 scan_pattern)
+install(TARGETS mujoco_livox_mid360 LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+
 # Ray-casting cost of the static tree against MuJoCo's casting alone.
 add_executable(mid360_benchmark tools/benchmark.cpp)
 target_link_libraries(mid360_benchmark PRIVATE mid360)
@@ -53,13 +64,14 @@ if(BUILD_TESTING)
   endif()
   include(GoogleTest)
   find_package(nlohmann_json 3 REQUIRED)
-  foreach(name pattern noise static_bvh cast lidar reference)
+  foreach(name pattern noise static_bvh cast lidar reference plugin)
     add_executable(test_${name} test/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main nlohmann_json::nlohmann_json)
     target_compile_definitions(test_${name} PRIVATE
       MID360_PATTERN_BIN="${MID360_PATTERN_BIN}" MID360_PATTERN_CSV="${MID360_PATTERN_CSV}"
       MID360_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
-    add_dependencies(test_${name} scan_pattern)
+    add_dependencies(test_${name} scan_pattern mujoco_livox_mid360)
+    target_compile_definitions(test_${name} PRIVATE MID360_PLUGIN_PATH="$<TARGET_FILE:mujoco_livox_mid360>")
     gtest_discover_tests(test_${name} DISCOVERY_TIMEOUT 60)
   endforeach()
   add_test(NAME benchmark_runs COMMAND mid360_benchmark --model ${CMAKE_CURRENT_SOURCE_DIR}/test/data/scene.xml
