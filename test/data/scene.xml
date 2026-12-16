@@ -1,0 +1,21 @@
+<!-- A walled yard for the lidar tests: static boxes (one tilted) on a ground plane, a moving box and the sensor on
+     mocap bodies. Every static geom is a box or a plane. -->
+<mujoco model="mid360_scene">
+  <option timestep="0.002"/>
+  <worldbody>
+    <geom name="ground" type="plane" size="0 0 0.05"/>
+    <geom name="wall_north" type="box" pos="0 6 1.5" size="6 0.1 1.5"/>
+    <geom name="wall_south" type="box" pos="0 -6 1.5" size="6 0.1 1.5"/>
+    <geom name="wall_east" type="box" pos="6 0 1.5" size="0.1 6 1.5"/>
+    <geom name="wall_west" type="box" pos="-6 0 1.5" size="0.1 6 1.5"/>
+    <geom name="crate" type="box" pos="2 1 0.5" size="0.5 0.5 0.5"/>
+    <geom name="tilted" type="box" pos="-2 -2 1" size="0.6 0.3 0.8" euler="0.3 0.4 0.5"/>
+    <body name="mover" mocap="true" pos="0 3 0.9">
+      <geom name="mover" type="box" size="0.25 0.25 0.9"/>
+    </body>
+    <body name="sensor" mocap="true" pos="0 0 1.2">
+      <site name="lidar"/>
+      <geom name="housing" type="cylinder" size="0.065 0.03" pos="0 0 -0.05" contype="0" conaffinity="0"/>
+    </body>
+  </worldbody>
+</mujoco>
