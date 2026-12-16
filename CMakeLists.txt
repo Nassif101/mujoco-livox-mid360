@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.24)
+project(mujoco_livox_mid360 VERSION 0.1.0 LANGUAGES CXX)
+
+# Ray casting and Eigen: optimize unless the caller chose a build type.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+include(GNUInstallDirs)
+
+find_package(Eigen3 3.3 REQUIRED NO_MODULE)
+include(cmake/MuJoCo.cmake)
+include(cmake/ScanPattern.cmake)
+
+# The lidar library: scan pattern, noise, ray casting.
+add_library(mid360 STATIC src/pattern.cpp src/noise.cpp)
+target_include_directories(mid360 PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_link_libraries(mid360 PUBLIC Eigen3::Eigen mujoco::mujoco)
+target_compile_options(mid360 PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(mid360 PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+# The pattern's binary, converted at build time.
+add_executable(make_scan_pattern tools/make_scan_pattern.cpp)
+target_link_libraries(make_scan_pattern PRIVATE mid360)
+add_custom_command(OUTPUT ${MID360_PATTERN_BIN}
+  COMMAND make_scan_pattern ${MID360_PATTERN_CSV} ${MID360_PATTERN_BIN}
+  DEPENDS make_scan_pattern ${MID360_PATTERN_CSV} VERBATIM)
+add_custom_target(scan_pattern ALL DEPENDS ${MID360_PATTERN_BIN})
+
+set(MID360_SHARE_DIR ${CMAKE_INSTALL_DATADIR}/mujoco_livox_mid360)
+install(FILES ${MID360_PATTERN_BIN} ${MID360_PATTERN_LICENSE} DESTINATION ${MID360_SHARE_DIR})
+install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+include(CTest)
+if(BUILD_TESTING)
+  find_package(GTest QUIET)
+  if(NOT GTest_FOUND)
+    include(FetchContent)
+    FetchContent_Declare(googletest URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
+      DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(googletest)
+  endif()
+  include(GoogleTest)
+  foreach(name pattern noise)
+    add_executable(test_${name} test/test_${name}.cpp)
+    target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main)
+    target_compile_definitions(test_${name} PRIVATE
+      MID360_PATTERN_BIN="${MID360_PATTERN_BIN}" MID360_PATTERN_CSV="${MID360_PATTERN_CSV}"
+      MID360_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
+    add_dependencies(test_${name} scan_pattern)
+    gtest_discover_tests(test_${name} DISCOVERY_TIMEOUT 60)
+  endforeach()
+endif()
