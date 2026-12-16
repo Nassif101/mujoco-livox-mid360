@@ -1,8 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 project(mujoco_livox_mid360 VERSION 0.1.0 LANGUAGES CXX)
 
-# Ray casting and Eigen: optimize unless the caller chose a build type.
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+option(MID360_BUILD_TESTS "Build the tests (needs nlohmann-json; GoogleTest is downloaded if missing)"
+  ${PROJECT_IS_TOP_LEVEL})
+option(MID360_INSTALL "Install the plugin, the pattern and the headers" ${PROJECT_IS_TOP_LEVEL})
+
+# Ray casting and Eigen: optimize unless the caller chose a build type (a parent project keeps its own choice).
+if(PROJECT_IS_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 set(CMAKE_CXX_STANDARD 17)
@@ -30,6 +34,8 @@ add_custom_command(OUTPUT ${MID360_PATTERN_BIN}
   COMMAND make_scan_pattern ${MID360_PATTERN_CSV} ${MID360_PATTERN_BIN}
   DEPENDS make_scan_pattern ${MID360_PATTERN_CSV} VERBATIM)
 add_custom_target(scan_pattern ALL DEPENDS ${MID360_PATTERN_BIN})
+# for a parent project (add_subdirectory or FetchContent): where the built pattern lands
+set(MID360_PATTERN_FILE ${MID360_PATTERN_BIN} CACHE INTERNAL "The built Mid-360 scan pattern (mid360.bin)")
 
 set(MID360_SHARE_DIR ${CMAKE_INSTALL_DATADIR}/mujoco_livox_mid360)
 # The MuJoCo sensor plugin: applications load it with mj_loadPluginLibrary (MuJoCo's simulate loads every library in
@@ -37,22 +43,30 @@ set(MID360_SHARE_DIR ${CMAKE_INSTALL_DATADIR}/mujoco_livox_mid360)
 add_library(mujoco_livox_mid360 SHARED src/plugin.cpp)
 target_link_libraries(mujoco_livox_mid360 PRIVATE mid360)
 target_compile_options(mujoco_livox_mid360 PRIVATE -Wall -Wextra -Wpedantic)
+# export nothing: MuJoCo finds the plugin through its load-time registration, and a host that links mid360 itself must
+# not see two copies of its symbols
+set_target_properties(mujoco_livox_mid360 PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+target_link_options(mujoco_livox_mid360 PRIVATE -Wl,--exclude-libs,ALL)
 target_compile_definitions(mujoco_livox_mid360 PRIVATE
   MID360_INSTALLED_PATTERN="${CMAKE_INSTALL_FULL_DATADIR}/mujoco_livox_mid360/mid360.bin"
   MID360_BUILD_PATTERN="${MID360_PATTERN_BIN}")
 add_dependencies(mujoco_livox_mid360 scan_pattern)
-install(TARGETS mujoco_livox_mid360 LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 
 # Ray-casting cost of the static tree against MuJoCo's casting alone.
 add_executable(mid360_benchmark tools/benchmark.cpp)
 target_link_libraries(mid360_benchmark PRIVATE mid360)
 target_compile_options(mid360_benchmark PRIVATE -Wall -Wextra -Wpedantic)
 
-install(FILES ${MID360_PATTERN_BIN} ${MID360_PATTERN_LICENSE} DESTINATION ${MID360_SHARE_DIR})
-install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+if(MID360_INSTALL)
+  install(TARGETS mujoco_livox_mid360 LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+  install(FILES ${MID360_PATTERN_BIN} ${MID360_PATTERN_LICENSE} DESTINATION ${MID360_SHARE_DIR})
+  install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+endif()
 
-include(CTest)
-if(BUILD_TESTING)
+if(MID360_BUILD_TESTS)
+  include(CTest)
+endif()
+if(MID360_BUILD_TESTS AND BUILD_TESTING)
   find_package(GTest QUIET)
   if(NOT GTest_FOUND)
     include(FetchContent)
@@ -90,4 +104,8 @@ if(BUILD_TESTING)
   set_tests_properties(benchmark_sweep_moved PROPERTIES PASS_REGULAR_EXPRESSION "site at 1.00 1.00 1.50.*here: tree \\+ MuJoCo")
   add_test(NAME benchmark_rejects_bad_numbers COMMAND ${bench} --scans 5x)
   set_tests_properties(benchmark_rejects_bad_numbers PROPERTIES WILL_FAIL TRUE)
+  # the plugin exports no symbols of the mid360 library
+  add_test(NAME plugin_exports_no_library_symbols
+    COMMAND sh -c "nm -D --defined-only -C $<TARGET_FILE:mujoco_livox_mid360> | grep -c 'mid360::' || true")
+  set_tests_properties(plugin_exports_no_library_symbols PROPERTIES PASS_REGULAR_EXPRESSION "^0\n")
 endif()

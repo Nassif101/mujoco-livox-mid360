@@ -1,10 +1,10 @@
-<!-- A small warehouse for the Mid-360 plugin: shelves, pillars, a ramp and a crate that swings on a spring, with the
+<!-- A small warehouse for the Mid-360 plugin: shelves, pillars, a ramp and a crate that slides on a spring, with the
      lidar on a mast. Load the plugin first (MuJoCo's simulate loads it from its bin/mujoco_plugin/ directory). -->
 <mujoco model="mid360_warehouse">
   <option timestep="0.002"/>
-  <statistic center="-1 1 1" extent="7"/>
+  <statistic center="0.5 0 0.6" extent="7.5"/>
   <visual>
-    <global offwidth="1280" offheight="960" azimuth="135" elevation="-38"/>
+    <global offwidth="1280" offheight="960" azimuth="150" elevation="-35"/>
     <quality shadowsize="4096"/>
   </visual>
   <default>
@@ -23,14 +23,14 @@
     <geom name="shelf_c" type="box" pos="3 4 1.2" size="0.4 2 1.2" rgba="0.55 0.42 0.3 1"/>
     <geom name="pillar_1" type="cylinder" pos="2 -3 2" size="0.25 2"/>
     <geom name="pillar_2" type="cylinder" pos="-1 -5 2" size="0.25 2"/>
-    <geom name="ramp" type="box" pos="5 -2 0.4" size="1.5 1 0.05" euler="0 -0.3 0" rgba="0.5 0.55 0.5 1"/>
+    <geom name="ramp" type="box" pos="4 -1.5 0.44" size="1.5 1 0.05" euler="0 -15 0" rgba="0.5 0.55 0.5 1"/>
     <body name="crate" pos="1 1 0.45">
       <joint name="swing" type="slide" axis="1 0 0" stiffness="40" springref="2" damping="0.05"/>
       <geom name="crate" type="box" size="0.4 0.4 0.4" mass="20" rgba="0.8 0.6 0.25 1"/>
     </body>
     <body name="mast" pos="0 0 0">
-      <geom name="mast" type="cylinder" pos="0 0 0.7" size="0.05 0.7" rgba="0.2 0.2 0.22 1"/>
-      <site name="lidar" pos="0 0 1.5"/>
+      <geom name="mast" type="cylinder" pos="0 0 0.45" size="0.05 0.45" rgba="0.2 0.2 0.22 1"/>
+      <site name="lidar" pos="0 0 1"/>
     </body>
   </worldbody>
   <sensor>

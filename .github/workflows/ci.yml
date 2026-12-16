@@ -2,7 +2,11 @@ name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -12,11 +16,29 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ libeigen3-dev libgtest-dev nlohmann-json3-dev locales
+          sudo apt-get install -y cmake g++ libeigen3-dev libgtest-dev nlohmann-json3-dev locales python3-venv
           sudo locale-gen de_DE.UTF-8  # for the test that numbers ignore a comma-decimal locale
       - name: Configure (downloads MuJoCo 4.2.0 and the scan pattern)
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build -j
       - name: Test
+        env:
+          MID360_REQUIRE_LOCALE: "1"  # the locale test must run here, not skip
         run: ctest --test-dir build --output-on-failure
+      - name: Install
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/prefix"
+          find "$RUNNER_TEMP/prefix" -type f | sort
+          test -f "$RUNNER_TEMP/prefix/share/mujoco_livox_mid360/mid360.bin"
+      - name: A project using the library through add_subdirectory
+        run: |
+          cmake -S test/consumer -B consumer-build -DMID360_SOURCE_DIR="$PWD" \
+            -DMUJOCO_ROOT="$PWD/build/_deps/mujoco_release-src" -DCMAKE_DISABLE_FIND_PACKAGE_nlohmann_json=ON
+          cmake --build consumer-build -j
+          consumer-build/consumer
+      - name: The Python example (mujoco 4.2.0 from pip)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet mujoco==4.2.0 numpy
+          "$RUNNER_TEMP/venv/bin/python" examples/scan.py build/libmujoco_livox_mid360.so examples/warehouse.xml

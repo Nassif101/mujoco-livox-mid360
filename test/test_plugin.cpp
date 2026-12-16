@@ -4,6 +4,7 @@
 
 #include <clocale>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <optional>
@@ -405,6 +406,7 @@ TEST(Plugin, VisualizeLeavesRoomForTheModel)
 TEST(Plugin, NumbersIgnoreTheLocale)
 {
   if (!std::setlocale(LC_NUMERIC, "de_DE.UTF-8") && !std::setlocale(LC_NUMERIC, "de_DE")) {
+    if (std::getenv("MID360_REQUIRE_LOCALE")) FAIL() << "MID360_REQUIRE_LOCALE is set, but there is no German locale";
     GTEST_SKIP() << "no German locale here";
   }
   const auto what = compile_error(with_lidars({{"lidar", {{"rate", "12.5"}}}}));
@@ -422,7 +424,15 @@ TEST(Plugin, TheExampleRuns)
   const mjtNum * s = d->sensordata + m->sensor_adr[0];
   EXPECT_GE(s[0], 1.0);         // two scans done: the latest is scan 1
   EXPECT_GT(s[3], 3000.0);      // two walls, no roof: the upward rays escape
-  EXPECT_NE(d->qpos[0], 0.0);   // the crate swings
+  EXPECT_NE(d->qpos[0], 0.0);   // the crate slides
+  // the lidar sees the moving crate (MuJoCo's casting) and the ramp, not only the shelves and walls
+  int crate = 0, ramp = 0;
+  for (int i = 0; i < static_cast<int>(s[3]); ++i) {
+    crate += s[4 + 5 * i + 4] == mj_name2id(m, mjOBJ_GEOM, "crate");
+    ramp += s[4 + 5 * i + 4] == mj_name2id(m, mjOBJ_GEOM, "ramp");
+  }
+  EXPECT_GT(crate, 0);
+  EXPECT_GT(ramp, 0);
   mj_deleteData(d);
   mj_deleteModel(m);
 }
