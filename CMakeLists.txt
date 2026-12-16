@@ -14,7 +14,7 @@ include(cmake/MuJoCo.cmake)
 include(cmake/ScanPattern.cmake)
 
 # The lidar library: scan pattern, noise, ray casting.
-add_library(mid360 STATIC src/pattern.cpp src/noise.cpp src/static_bvh.cpp src/cast.cpp)
+add_library(mid360 STATIC src/pattern.cpp src/noise.cpp src/static_bvh.cpp src/cast.cpp src/lidar.cpp)
 target_include_directories(mid360 PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(mid360 PUBLIC Eigen3::Eigen mujoco::mujoco)
@@ -52,7 +52,7 @@ if(BUILD_TESTING)
     FetchContent_MakeAvailable(googletest)
   endif()
   include(GoogleTest)
-  foreach(name pattern noise static_bvh cast)
+  foreach(name pattern noise static_bvh cast lidar)
     add_executable(test_${name} test/test_${name}.cpp)
     target_link_libraries(test_${name} PRIVATE mid360 GTest::gtest_main)
     target_compile_definitions(test_${name} PRIVATE
