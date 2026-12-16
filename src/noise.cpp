@@ -7,10 +7,10 @@ namespace mid360
 {
 namespace
 {
-// Unity.Mathematics math.hash(uint3)
+// A linear hash of three integers: odd multipliers and an offset.
 uint32_t hash3(uint32_t a, uint32_t b, uint32_t c) { return a * 0xCD266C89u + b * 0xF1852A33u + c * 0x77E35E77u + 0x863E3729u; }
 
-// Unity.Mathematics Random.WangHash
+// Thomas Wang's 32-bit integer hash.
 uint32_t wang_hash(uint32_t n)
 {
   n = (n ^ 61u) ^ (n >> 16);
@@ -21,7 +21,8 @@ uint32_t wang_hash(uint32_t n)
   return n;
 }
 
-// Unity.Mathematics Random (xorshift32): CreateFromIndex(i) = Random(WangHash(i + 62)), whose constructor draws once.
+// Marsaglia's xorshift32 generator (shifts 13, 17, 5), advanced once when seeded; a float in [0, 1) from the state's
+// top 23 bits.
 struct Random
 {
   uint32_t state;
@@ -43,7 +44,7 @@ struct Random
   }
 };
 
-// float log, sqrt and cos computed in double and rounded, as Unity.Mathematics does outside Burst
+// float log, sqrt and cos computed in double and rounded to float
 float flog(float x) { return static_cast<float>(std::log(static_cast<double>(x))); }
 float fsqrt(float x) { return static_cast<float>(std::sqrt(static_cast<double>(x))); }
 float fcos(float x) { return static_cast<float>(std::cos(static_cast<double>(x))); }

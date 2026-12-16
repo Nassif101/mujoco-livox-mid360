@@ -1,7 +1,7 @@
 #pragma once
 // Seeded draws for the lidar: pure functions of (seed, scan, point index), so every point of every scan gets an
-// independent draw and a run repeats exactly. They follow Unity.Mathematics' hash and Random: a linear hash of the
-// three integers, Wang's hash, and a xorshift32 generator.
+// independent draw and a run repeats exactly. A linear hash of the three integers and Thomas Wang's integer hash seed
+// Marsaglia's xorshift32 generator.
 #include <cstdint>
 
 namespace mid360
