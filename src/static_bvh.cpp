@@ -14,7 +14,9 @@ namespace
 constexpr int kLeafSize = 4;
 constexpr double kMinVal = 1e-15;  // MuJoCo's mjMINVAL
 
-// MuJoCo 3.17.0 engine_ray.c, ported operation for operation so a hit equals mj_ray's.
+// ray_box and ray_plane port MuJoCo's src/engine/engine_ray.c (Copyright 2021 DeepMind Technologies Limited, Apache-2.0)
+// operation for operation, so a hit equals mj_ray's; the code is unchanged from MuJoCo 3.17.0 to 4.1.0. Changes: the
+// tests run on a box or plane record kept by the tree instead of mjModel/mjData lookups.
 void ray_map(const double pos[3], const double mat[9], const double pnt[3], const double vec[3], double lpnt[3], double lvec[3])
 {
   const double dif[3] = {pnt[0] - pos[0], pnt[1] - pos[1], pnt[2] - pos[2]};
@@ -141,14 +143,14 @@ StaticBvh::StaticBvh(const mjModel * m, const mjData * d)
     }
     if (m->geom_type[g] != mjGEOM_BOX) {
       const char * name = mj_id2name(m, mjOBJ_GEOM, g);
-      throw std::runtime_error("StaticBvh: static geom " + std::string(name ? name : std::to_string(g)) +
+      throw std::runtime_error("StaticBvh: static geom " + std::string(name ? name : "id " + std::to_string(g)) +
                                " is neither a box nor a plane; set the lidar's tree to auto or off to cast it with "
                                "MuJoCo's ray casting");
     }
     // axis-aligned bounds of the oriented box: centre +- |R| half sizes
     const Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> R(b.mat);
     const Eigen::Vector3d half = R.cwiseAbs() * Eigen::Map<const Eigen::Vector3d>(b.size);
-    // inflated by a few ulps: the slab test's rounding must never reject or postpone a ray ray_box accepts
+    // inflated by a tiny relative margin: the slab test's rounding must never reject or postpone a ray ray_box accepts
     const Eigen::Vector3d pad = 1e-9 * (Eigen::Map<const Eigen::Vector3d>(b.pos).cwiseAbs() + half).array() + 1e-9;
     b.lo = Eigen::Map<const Eigen::Vector3d>(b.pos) - half - pad;
     b.hi = Eigen::Map<const Eigen::Vector3d>(b.pos) + half + pad;

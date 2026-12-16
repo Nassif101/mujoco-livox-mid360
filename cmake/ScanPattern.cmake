@@ -3,9 +3,9 @@
 set(SCAN_PATTERN_COMMIT 91698e3593abdb04baac022a670cc52fee027238)
 set(SCAN_PATTERN_URL
   https://raw.githubusercontent.com/Field-Robotics-Japan/UnitySensors/${SCAN_PATTERN_COMMIT}/Packages/UnitySensors/Runtime/RawData/LivoxScanPattern)
-set(MID360_PATTERN_CSV ${CMAKE_BINARY_DIR}/mid360.csv)
-set(MID360_PATTERN_LICENSE ${CMAKE_BINARY_DIR}/LICENSE.livox_scan_pattern)
-set(MID360_PATTERN_BIN ${CMAKE_BINARY_DIR}/mid360.bin)
+set(MID360_PATTERN_CSV ${CMAKE_CURRENT_BINARY_DIR}/mid360.csv)
+set(MID360_PATTERN_LICENSE ${CMAKE_CURRENT_BINARY_DIR}/LICENSE.livox_scan_pattern)
+set(MID360_PATTERN_BIN ${CMAKE_CURRENT_BINARY_DIR}/mid360.bin)
 foreach(item "mid360.csv;${MID360_PATTERN_CSV};ed5f7fb5dcfa6a753ff9a58a687d90fb72af64026443fe655e7cb84e341c26a7"
              "LICENSE;${MID360_PATTERN_LICENSE};96cc49491aed23ba9035db9c074efd6a8fb19f930979ee0d8bd926b886dfb336")
   list(GET item 0 name)

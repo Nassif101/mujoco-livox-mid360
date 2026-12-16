@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -31,19 +32,29 @@ std::vector<float> read_csv(const std::string & path)
   if (azimuth < 0 || zenith < 0) throw std::runtime_error("No Azimuth and Zenith columns in " + path);
   std::vector<float> data;
   while (std::getline(in, line)) {
-    if (line.empty() || line == "\r") continue;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    if (line.empty()) continue;
     std::stringstream row(line);
     std::vector<std::string> cells;
     for (std::string cell; std::getline(row, cell, ',');) cells.push_back(cell);
     if (static_cast<int>(cells.size()) <= std::max(azimuth, zenith)) {
       throw std::runtime_error("A short row in the scan pattern " + path + ": " + line);
     }
-    try {
-      data.push_back(std::stof(cells[azimuth]));
-      data.push_back(std::stof(cells[zenith]));
-    } catch (const std::exception &) {
-      throw std::runtime_error("A malformed row in the scan pattern " + path + ": " + line);
+    float values[2];
+    for (int i = 0; i < 2; ++i) {
+      const std::string & cell = cells[i == 0 ? azimuth : zenith];
+      const char * first = cell.data();
+      const char * last = cell.data() + cell.size();
+      while (first < last && std::isspace(static_cast<unsigned char>(*first))) ++first;
+      while (last > first && std::isspace(static_cast<unsigned char>(last[-1]))) --last;
+      // locale-independent, the whole cell, finite: "12abc", "nan" or an empty cell is malformed
+      const auto [end, ec] = std::from_chars(first, last, values[i]);
+      if (ec != std::errc() || end != last || first == last || !std::isfinite(values[i])) {
+        throw std::runtime_error("A malformed row in the scan pattern " + path + ": " + line);
+      }
     }
+    data.push_back(values[0]);
+    data.push_back(values[1]);
   }
   return data;
 }
@@ -57,6 +68,14 @@ std::vector<float> read_binary(const std::string & path)
       !in.read(reinterpret_cast<char *>(&count), sizeof count)) {
     throw std::runtime_error("Not a scan pattern: " + path);
   }
+  // the size must match the count exactly: a corrupt count must not drive the allocation
+  in.seekg(0, std::ios::end);
+  const auto size = static_cast<unsigned long long>(in.tellg());
+  if (size != 12ull + 8ull * count) {
+    throw std::runtime_error("A corrupt scan pattern (" + std::to_string(count) + " directions announced, " +
+                             std::to_string(size) + " bytes): " + path);
+  }
+  in.seekg(12);
   std::vector<float> data(2 * static_cast<size_t>(count));
   if (!in.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(data.size() * sizeof(float)))) {
     throw std::runtime_error("A truncated scan pattern: " + path);
@@ -91,6 +110,7 @@ ScanPattern load_pattern(const std::string & path)
 void convert_pattern(const std::string & csv_path, const std::string & binary_path)
 {
   const auto data = read_csv(csv_path);
+  if (data.empty()) throw std::runtime_error("No directions in the scan pattern " + csv_path);
   std::ofstream out(binary_path, std::ios::binary);
   const uint32_t count = static_cast<uint32_t>(data.size() / 2);
   out.write(kMagic, 8);

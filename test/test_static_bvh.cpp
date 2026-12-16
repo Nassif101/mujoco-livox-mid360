@@ -64,7 +64,8 @@ TEST(StaticBvh, MatchesMujocoOnRandomRays)
   for (int i = 0; i < 60; ++i)
     body += "<geom type=\"box\" pos=\"" + std::to_string(u(rng)) + " " + std::to_string(u(rng)) + " " + std::to_string(s(rng)) +
             "\" size=\"" + std::to_string(s(rng)) + " " + std::to_string(s(rng)) + " " + std::to_string(s(rng)) +
-            "\" euler=\"0 0 " + std::to_string(yaw(rng)) + "\"/>";
+            "\" euler=\"" + std::to_string(0.3 * yaw(rng) / 3.2) + " " + std::to_string(0.3 * yaw(rng) / 3.2) + " " +
+            std::to_string(yaw(rng)) + "\"/>";  // mostly yaw, some roll and pitch
   body += R"(<geom name="ghost" type="box" pos="0 0 3" size="10 10 0.1" rgba="1 1 1 0"/>)";  // invisible: skipped by both
   const Xml x(body);
   const mid360::StaticBvh bvh(x.m, x.d);
@@ -110,8 +111,72 @@ TEST(StaticBvh, SupportsOnlyBoxesAndPlanes)
   // the tree on the plain scene holds its static boxes and the plane, not the mocap bodies' geoms
   mjData * d = mj_makeData(plain);
   mj_kinematics(plain, d);
-  EXPECT_EQ(mid360::StaticBvh(plain, d).geoms(), 7);
+  EXPECT_EQ(mid360::StaticBvh(plain, d).geoms(), 8);
   mj_deleteData(d);
   mj_deleteModel(mixed);
   mj_deleteModel(plain);
+}
+
+TEST(StaticBvh, TieBetweenABoxAndAPlaneGoesToTheLowerGeom)
+{
+  // the box's top face is flush with the plane declared after it: both hits at t = 1; mj_ray returns the box (id 0)
+  const Xml x(R"(<geom name="block" type="box" pos="0 0 -1" size="1 1 1"/><geom name="floor" type="plane" size="0 0 0.05"/>)");
+  const mid360::StaticBvh bvh(x.m, x.d);
+  int g_bvh = -1, g_mj = -1;
+  const Eigen::Vector3d o(0.3, 0.2, 1.0), v(0.0, 0.0, -1.0);
+  EXPECT_EQ(bvh.ray(o, v, g_bvh), x.mujoco(o, v, g_mj));
+  EXPECT_EQ(g_mj, 0);
+  EXPECT_EQ(g_bvh, g_mj);
+}
+
+TEST(StaticBvh, TieAcrossLeavesGoesToTheLowerGeom)
+{
+  // boxes 0 and 11 have coplanar front faces (x = 5) and overlap in y; ten boxes between them spread the tree
+  std::string body = R"(<geom name="first" type="box" pos="6 0 1" size="1 1 1"/>)";
+  for (int i = 0; i < 10; ++i) body += "<geom type=\"box\" pos=\"" + std::to_string(-20 + 4 * i) + " 8 1\" size=\"1 1 1\"/>";
+  body += R"(<geom name="last" type="box" pos="6 1.5 1" size="1 1 1"/>)";
+  const Xml x(body);
+  const mid360::StaticBvh bvh(x.m, x.d);
+  int g_bvh = -1, g_mj = -1;
+  const Eigen::Vector3d o(0.0, 0.75, 1.0), v(1.0, 0.0, 0.0);
+  EXPECT_EQ(bvh.ray(o, v, g_bvh), x.mujoco(o, v, g_mj));
+  EXPECT_EQ(g_mj, 0);
+  EXPECT_EQ(g_bvh, g_mj);
+}
+
+TEST(StaticBvh, JointlessChildBodiesAreStatic)
+{
+  // a shelf on a jointless child body is static (welded to the world); a box on a free body is not
+  const Xml x(R"(<geom name="floor" type="plane" size="0 0 0.05"/>
+    <body name="rack" pos="3 0 0"><body name="shelf" pos="0 0 1"><geom name="board" type="box" size="1 0.5 0.05"/></body></body>
+    <body name="crate" pos="-3 0 1"><freejoint/><geom name="crate" type="box" size="0.3 0.3 0.3"/></body>)");
+  const mid360::StaticBvh bvh(x.m, x.d);
+  EXPECT_EQ(bvh.geoms(), 2);  // the floor and the board
+  int g_bvh = -1, g_mj = -1;
+  const Eigen::Vector3d o(3.0, 0.0, 3.0), v(0.0, 0.0, -1.0);
+  EXPECT_EQ(bvh.ray(o, v, g_bvh), x.mujoco(o, v, g_mj));
+  EXPECT_EQ(g_bvh, mj_name2id(x.m, mjOBJ_GEOM, "board"));
+  const Xml nested_sphere(R"(<body name="rack"><geom name="knob" type="sphere" size="0.1"/></body>)");
+  EXPECT_FALSE(mid360::StaticBvh::supports(nested_sphere.m));
+}
+
+TEST(StaticBvh, InvisibleThroughItsMaterialIsSkipped)
+{
+  // invisible through the material's alpha, not the geom's
+  const std::string xml = R"(<mujoco><asset><material name="clear" rgba="1 1 1 0"/></asset><worldbody>
+    <geom name="floor" type="plane" size="0 0 0.05"/><geom name="glass" type="box" pos="0 0 1" size="1 1 0.05" material="clear"/>
+    <geom name="ball" type="sphere" pos="5 5 1" size="0.1" material="clear"/></worldbody></mujoco>)";
+  mjSpec * spec = mj_parseXMLString(xml.c_str(), nullptr, nullptr, 0);
+  mjModel * m = mj_compile(spec, nullptr);
+  mj_deleteSpec(spec);
+  mjData * d = mj_makeData(m);
+  mj_kinematics(m, d);
+  const mid360::StaticBvh bvh(m, d);
+  EXPECT_EQ(bvh.geoms(), 1);                       // the floor only
+  EXPECT_TRUE(mid360::StaticBvh::supports(m));     // the invisible sphere does not count
+  int geom = -1;
+  bvh.ray(Eigen::Vector3d(0, 0, 3), Eigen::Vector3d(0, 0, -1), geom);
+  EXPECT_EQ(geom, mj_name2id(m, mjOBJ_GEOM, "floor"));
+  mj_deleteData(d);
+  mj_deleteModel(m);
 }

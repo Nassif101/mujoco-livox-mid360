@@ -19,6 +19,8 @@ target_include_directories(mid360 PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(mid360 PUBLIC Eigen3::Eigen mujoco::mujoco)
 target_compile_options(mid360 PRIVATE -Wall -Wextra -Wpedantic)
+# no fused multiply-adds: the tree's ray tests must round exactly as MuJoCo's ray casting does
+set_source_files_properties(src/static_bvh.cpp PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 set_target_properties(mid360 PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The pattern's binary, converted at build time.
@@ -43,8 +45,10 @@ if(BUILD_TESTING)
   find_package(GTest QUIET)
   if(NOT GTest_FOUND)
     include(FetchContent)
+    set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)  # never install the fetched GoogleTest with this project
+    set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
     FetchContent_Declare(googletest URL https://github.com/google/googletest/archive/refs/tags/v1.15.2.tar.gz
-      DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+      URL_HASH SHA256=7b42b4d6ed48810c5362c265a17faebe90dc2373c885e5216439d37927f02926 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
     FetchContent_MakeAvailable(googletest)
   endif()
   include(GoogleTest)

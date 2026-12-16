@@ -1,11 +1,12 @@
 #pragma once
 // A bounding volume hierarchy over the model's static geometry: the boxes and planes of bodies welded to the world
-// (MuJoCo's own "static"), // built once per model. Leaves test the ray exactly as MuJoCo's ray_box/ray_plane do, so a hit equals mj_ray's; the
-// tree only skips geoms the ray cannot hit, or cannot hit before a nearer one.
-#include <mujoco/mujoco.h>
+// (MuJoCo's own "static"), built once per model. Leaves test the ray exactly as MuJoCo's ray_box and ray_plane do, so a
+// hit equals mj_ray's; the tree only skips geoms the ray cannot hit, or cannot hit before a nearer one. It applies no
+// geomgroup filter and no excluded body: a caller that excludes a static body must not use it (mid360::Lidar does not).
+#include <vector>
 
 #include <Eigen/Core>
-#include <vector>
+#include <mujoco/mujoco.h>
 
 namespace mid360
 {
