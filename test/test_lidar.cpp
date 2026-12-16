@@ -262,6 +262,23 @@ TEST(Lidar, WindowWrapsAroundThePattern)
   }
 }
 
+TEST(Lidar, SmallScansKeepTheRate)
+{
+  // with few points per scan, rounding must not complete a sweep scan before its period
+  const Scene scene;
+  for (const int points : {1, 4, 25}) {
+    auto p = params(scene, 0.0, mid360::ScanMode::Sweep);
+    p.points_per_scan = points;
+    mid360::Lidar lidar(p, pattern());
+    lidar.attach(scene.m, scene.d, 1);
+    for (int k = 1; k <= 500; ++k) lidar.advance(scene.m, scene.d, k * 0.002);  // 1 s
+    std::vector<double> ends;
+    while (auto scan = lidar.take_scan()) ends.push_back(scan->t_end);
+    ASSERT_EQ(ends.size(), 10u) << points << " points per scan";
+    EXPECT_NEAR(ends[0], 0.1, 1e-9) << points << " points per scan";
+  }
+}
+
 TEST(Lidar, NoScanIsLostBetweenReads)
 {
   const Scene scene;

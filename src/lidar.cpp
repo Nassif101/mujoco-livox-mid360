@@ -76,9 +76,11 @@ void Lidar::advance(const mjModel * m, mjData * d, double t)
     }
     return;
   }
-  // sweep: the rays due by t, at points_per_scan per period, from the pose now
-  const double fraction = std::min(1.0, (t - t_start_) / period);
-  const int due = std::min(params_.points_per_scan, static_cast<int>(std::lround(fraction * params_.points_per_scan)));
+  // sweep: the rays due by t, at points_per_scan per period, from the pose now; the last ray only once the period is
+  // over (rounding must not end a scan of few points early)
+  const int n = params_.points_per_scan;
+  const double elapsed = t - t_start_;
+  const int due = elapsed >= period - 1e-9 ? n : std::min(n - 1, static_cast<int>(std::lround(elapsed / period * n)));
   if (due > cast_) timed_cast(cast_, due - cast_);
   if (cast_ >= params_.points_per_scan) finish(t);
 }

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,15 @@ std::string binary(uint32_t count, size_t data_bytes)
   std::string bytes = "M360SCN1";
   bytes.append(reinterpret_cast<const char *>(&count), 4);
   bytes.append(data_bytes, '\0');
+  return bytes;
+}
+
+// One direction whose azimuth is NaN.
+std::string nan_binary()
+{
+  std::string bytes = binary(1, 0);
+  const float angles[2] = {std::numeric_limits<float>::quiet_NaN(), 90.0f};
+  bytes.append(reinterpret_cast<const char *>(angles), sizeof angles);
   return bytes;
 }
 
@@ -96,6 +106,7 @@ TEST(Pattern, CorruptFileNamesThePath)
          {"huge_count.bin", binary(0xFFFFFFFFu, 16)},      // a corrupt count: no 34 GB allocation
          {"trailing.bin", binary(1, 8 + 4)},               // bytes after the announced directions
          {"empty.bin", binary(0, 0)},
+         {"nan.bin", nan_binary()},                        // one direction, its azimuth not a number
          {"garbage.csv", "0123456789"}}) {
     const auto path = temp_file(name, content);
     const auto what = what_of(path);

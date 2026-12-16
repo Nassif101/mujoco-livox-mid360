@@ -7,10 +7,11 @@
 //
 // sensordata (dimension 4 + 5 * points_per_scan): [scan index, t_start, t_end, n_points], then per point
 // [x, y, z, dt, geom] in the site's frame at the point's cast time; unused slots hold zeros and geom -1. Until the first
-// scan of a run completes, the header is all zeros and every slot is unused.
+// scan of a run completes, the header is -1, 0, 0, 0 and every slot is unused.
 //
-// A run starts at the first computation, after a reset and whenever time goes backwards. The lidar keeps no MuJoCo
-// state (nstate 0): mj_getState and mj_setState do not save or restore it, and setting the time back restarts it.
+// A run starts at the first computation, after a reset, when time goes backwards, and when it jumps forwards by more
+// than a scan period (or the timestep, if longer). The lidar keeps no MuJoCo state (nstate 0): mj_getState and
+// mj_setState do not save or restore it; setting another time starts a new run.
 //
 // The pattern attribute's path is read as given (a relative path from the working directory). Without it the plugin
 // looks for mid360.bin next to its own library, then in ../share/mujoco_livox_mid360/ from there, then where it was
@@ -209,7 +210,8 @@ struct Instance
     mjtNum * out = d->sensordata + m->sensor_adr[sensor];
     const int capacity = (m->sensor_dim[sensor] - 4) / 5;
     if (!scan) {
-      out[0] = out[1] = out[2] = out[3] = 0.0;
+      out[0] = -1.0;
+      out[1] = out[2] = out[3] = 0.0;
       for (int i = 0; i < capacity; ++i) {
         mjtNum * point = out + 4 + 5 * i;
         point[0] = point[1] = point[2] = point[3] = 0.0;
@@ -240,10 +242,13 @@ struct Instance
   void compute(const mjModel * m, mjData * d)
   {
     const double t = d->time;
-    // the first compute, a reset, or time going backwards: a new run from now, the old run's data gone
-    if (!attached || t < last_time) {
+    // the first compute, a reset, time going backwards or jumping past a scan period: a new run from now, the old
+    // run's data gone (one scan must not mix rays from both sides of a gap)
+    const double gap = std::max(1.0 / lidar.params().rate_hz, m->opt.timestep) * (1.0 + 1e-9);
+    if (!attached || t < last_time || t - last_time > gap) {
       lidar.attach(m, d, seed, t);
       attached = true;
+      warned = false;
       last_time = t;
       latest.reset();
       write(m, d, nullptr);

@@ -127,10 +127,11 @@ void expect_data_is(const mjtNum * s, const mid360::Scan & scan)
   }
 }
 
-// The header is zeros and every slot empty (geom -1).
+// No scan yet: the header is -1, 0, 0, 0 and every slot empty (geom -1).
 void expect_empty(const mjtNum * s, int capacity)
 {
-  for (int i = 0; i < 4; ++i) EXPECT_EQ(s[i], 0.0) << "header " << i;
+  EXPECT_EQ(s[0], -1.0);
+  for (int i = 1; i < 4; ++i) EXPECT_EQ(s[i], 0.0) << "header " << i;
   for (int i = 0; i < capacity; ++i) ASSERT_EQ(s[4 + 5 * i + 4], -1.0) << "slot " << i;
 }
 }  // namespace
@@ -308,6 +309,23 @@ TEST(Plugin, TimeGoingBackwardsClearsTheData)
   model.d->time = 0.0;
   mj_forward(model.m, model.d);
   expect_empty(model.data(), 20000);
+}
+
+TEST(Plugin, TimeJumpingForwardRestarts)
+{
+  // the state set to a later time mid-scan (a replay, rollouts from states at other times): a new run from there, as a
+  // fresh mjData would start, not one scan across the gap
+  Model model(with_lidars({{"lidar", {}}}));
+  model.run(25);  // mid-scan at 0.05 s
+  model.d->time = 5.0;
+  mj_forward(model.m, model.d);
+  expect_empty(model.data(), 20000);
+  for (int k = 1; k <= 60; ++k) {
+    model.d->time = 5.0 + k * 0.002;
+    mj_forward(model.m, model.d);
+  }
+  EXPECT_EQ(model.data()[0], 0.0);
+  EXPECT_DOUBLE_EQ(model.data()[1], 5.0);
 }
 
 TEST(Plugin, CopyContinues)

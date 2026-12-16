@@ -80,6 +80,9 @@ std::vector<float> read_binary(const std::string & path)
   if (!in.read(reinterpret_cast<char *>(data.data()), static_cast<std::streamsize>(data.size() * sizeof(float)))) {
     throw std::runtime_error("A truncated scan pattern: " + path);
   }
+  for (const float angle : data) {
+    if (!std::isfinite(angle)) throw std::runtime_error("A scan pattern with an angle that is not a number: " + path);
+  }
   return data;
 }
 
