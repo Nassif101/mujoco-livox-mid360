@@ -118,3 +118,32 @@ TEST(Cast, TheTreeMustLeaveOutTheExcludedStaticBody)
   EXPECT_THROW(cast_east(model, mid360::StaticBvh(model.m, model.d, mast)), std::invalid_argument);
   EXPECT_EQ(cast_east(model, mid360::StaticBvh(model.m, model.d, mast), mast), model.geom("far"));
 }
+
+TEST(Cast, MujocoPathMatchesMjRayForOffsetVisualGeoms)
+{
+  // a link with a small colliding sphere and a larger visual-only box 1.2 m away from it (a common robot model): MuJoCo
+  // before 4.2.0 culled such geoms in mj_multiRay and missed hits that mj_ray finds
+  const Model model(R"(<mujoco><worldbody><geom name="ground" type="plane" size="0 0 0.05"/>
+    <body name="link" mocap="true" pos="2 0 1"><geom name="collider" type="sphere" size="0.05"/>
+      <geom name="visual" type="box" pos="0 1.2 0" size="0.3 0.3 0.3" contype="0" conaffinity="0"/></body>
+    </worldbody></mujoco>)");
+  const auto pattern = mid360::load_pattern(MID360_PATTERN_BIN);
+  const int count = 20000;
+  std::vector<mjtNum> vec(3 * count);
+  for (int k = 0; k < count; ++k) {
+    for (int i = 0; i < 3; ++i) vec[3 * k + i] = pattern.directions[k](i);
+  }
+  const mjtNum origin[3] = {0, 0, 1};
+  std::vector<int> geom(count);
+  std::vector<mjtNum> dist(count);
+  mid360::cast_rays(model.m, model.d, origin, vec.data(), count, nullptr, 70.0, -1, geom.data(), dist.data());
+  int on_visual = 0;
+  for (int k = 0; k < count; ++k) {
+    int expected = -1;
+    const mjtNum d = mj_ray(model.m, model.d, origin, vec.data() + 3 * k, nullptr, 1, -1, &expected, nullptr);
+    ASSERT_EQ(geom[k], expected) << k;
+    if (expected >= 0) ASSERT_NEAR(dist[k], d, 1e-9) << k;
+    on_visual += expected == model.geom("visual");
+  }
+  EXPECT_GT(on_visual, 50);
+}

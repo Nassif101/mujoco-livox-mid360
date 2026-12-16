@@ -15,7 +15,7 @@ constexpr int kLeafSize = 4;
 constexpr double kMinVal = 1e-15;  // MuJoCo's mjMINVAL
 
 // ray_box and ray_plane port MuJoCo's src/engine/engine_ray.c (Copyright 2021 DeepMind Technologies Limited, Apache-2.0)
-// operation for operation, so a hit equals mj_ray's; the code is unchanged from MuJoCo 3.17.0 to 4.1.0. Changes: the
+// operation for operation, so a hit equals mj_ray's; the arithmetic is unchanged from MuJoCo 3.17.0 to 4.2.0. Changes: the
 // tests run on a box or plane record kept by the tree instead of mjModel/mjData lookups.
 void ray_map(const double pos[3], const double mat[9], const double pnt[3], const double vec[3], double lpnt[3], double lvec[3])
 {
